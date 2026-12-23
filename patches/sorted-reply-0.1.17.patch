@@ -611,10 +611,10 @@ index 0000000000..f1221e5a8c
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx
 new file mode 100644
-index 0000000000..69c82da797
+index 0000000000..c0ba205580
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx
-@@ -0,0 +1,1079 @@
+@@ -0,0 +1,1082 @@
 +import {
 +  parseScopedThreadKey,
 +  scopeProjectRef,
@@ -670,6 +670,7 @@ index 0000000000..69c82da797
 +  uncommittedDraftItems,
 +  type ThreadItem,
 +  type ThreadSortedState,
++  withCustomAnswer,
 +} from "./sortedReplyItems.logic";
 +import { useSortedReplyStore } from "./sortedReplyStore";
 +import { SorterSettingsPanel } from "./SorterSettingsPanel";
@@ -941,7 +942,9 @@ index 0000000000..69c82da797
 +
 +  const commitDraft = () => {
 +    if (trimmed === "") return;
-+    useSortedReplyStore.getState().answer(threadRef, entry.key, [trimmed]);
++    useSortedReplyStore
++      .getState()
++      .answer(threadRef, entry.key, withCustomAnswer(question, answers, trimmed));
 +  };
 +
 +  return (
@@ -3057,10 +3060,10 @@ index 0000000000..98fdf3dfb2
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/SortedReplyView.browser.test.tsx b/apps/web/src/components/chat/sorted-reply/SortedReplyView.browser.test.tsx
 new file mode 100644
-index 0000000000..32e1a47524
+index 0000000000..6bfa011608
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SortedReplyView.browser.test.tsx
-@@ -0,0 +1,350 @@
+@@ -0,0 +1,417 @@
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
 +import { userEvent } from "vite-plus/test/browser";
@@ -3411,12 +3414,79 @@ index 0000000000..32e1a47524
 +  await expect.element(screen.getByText("due_date")).toBeVisible();
 +  expect(document.activeElement).toBe(composer);
 +});
++
++it("keeps a multi-select question open across checkbox picks until Done is clicked", async () => {
++  resetStore();
++  const reply: StoredReply = {
++    messageId: "m-multi",
++    createdAt: "2026-12-23T12:00:00.000Z",
++    sorted: {
++      lead: "Pick the targets to include.",
++      questions: [
++        {
++          id: "q-targets",
++          question: "Which environments should we update?",
++          context: "",
++          mode: "multiple",
++          options: [
++            { label: "Staging", detail: "", recommended: true },
++            { label: "Canary", detail: "", recommended: false },
++            { label: "Production", detail: "", recommended: false },
++          ],
++          quote: "Which environments should we update?",
++        },
++        {
++          id: "q-notify",
++          question: "Notify Slack when finished?",
++          context: "",
++          mode: "single",
++          options: [
++            { label: "Yes", detail: "", recommended: true },
++            { label: "No", detail: "", recommended: false },
++          ],
++          quote: "Notify Slack when finished?",
++        },
++      ],
++      todos: [],
++      sections: [],
++    },
++  };
++  useSortedReplyStore.getState().saveReply(threadRef, reply);
++
++  await using screen = await render(
++    <SortedReplyView
++      messageId={reply.messageId}
++      threadRef={threadRef}
++      reply={reply}
++      latestMessageId={reply.messageId}
++      renderMarkdown={renderMarkdown}
++    />,
++  );
++
++  const staging = screen.getByRole("button", { name: /Staging/ });
++  const canary = screen.getByRole("button", { name: /Canary/ });
++  await userEvent.click(staging);
++
++  await expect.element(staging).toHaveAttribute("aria-pressed", "true");
++  await expect.element(canary).toBeVisible();
++
++  await userEvent.click(canary);
++  await expect.element(canary).toHaveAttribute("aria-pressed", "true");
++
++  await userEvent.type(screen.getByLabelText("Your own answer"), "Preview{Enter}");
++  await expect.element(screen.getByRole("button", { name: "Use answer" })).not.toBeInTheDocument();
++  await expect.element(canary).toHaveAttribute("aria-pressed", "true");
++
++  await userEvent.click(screen.getByRole("button", { name: "Done" }));
++  await expect.element(screen.getByText("Staging, Canary, Preview")).toBeVisible();
++  await expect.element(screen.getByRole("button", { name: /Yes/ })).toBeVisible();
++});
 diff --git a/apps/web/src/components/chat/sorted-reply/SortedReplyView.tsx b/apps/web/src/components/chat/sorted-reply/SortedReplyView.tsx
 new file mode 100644
-index 0000000000..3c04908877
+index 0000000000..e3916597c0
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SortedReplyView.tsx
-@@ -0,0 +1,1593 @@
+@@ -0,0 +1,1609 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { part, plural, T, useGT } from "gt-react";
 +import {
@@ -3472,6 +3542,7 @@ index 0000000000..3c04908877
 +  type StoredReply,
 +  type ThreadItem,
 +  type ThreadSortedState,
++  withCustomAnswer,
 +} from "./sortedReplyItems.logic";
 +import { useSortedReplyStore, useThreadSortedState } from "./sortedReplyStore";
 +
@@ -3821,6 +3892,7 @@ index 0000000000..3c04908877
 +  const answerSummary = answers.map(plainText).join(", ");
 +  const draftValue = entry.state.customDraft ?? customAnswerFallback(question, answers);
 +  const trimmedDraft = draftValue.trim();
++  const draftIncluded = question.mode === "multiple" && answers.includes(trimmedDraft);
 +
 +  if (status === "sent") {
 +    return (
@@ -4117,12 +4189,13 @@ index 0000000000..3c04908877
 +              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
 +              if (trimmedDraft === "") return;
 +              event.preventDefault();
-+              onCommitCustom(trimmedDraft);
++              if (draftIncluded) onFinishMultiple();
++              else onCommitCustom(trimmedDraft);
 +            }}
 +          />
 +        </div>
 +        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-+          {trimmedDraft !== "" ? (
++          {trimmedDraft !== "" && !draftIncluded ? (
 +            <Button size="xs" variant="outline" onClick={() => onCommitCustom(trimmedDraft)}>
 +              <T>Use answer</T>
 +            </Button>
@@ -4133,7 +4206,14 @@ index 0000000000..3c04908877
 +            </Button>
 +          ) : null}
 +          {question.mode === "multiple" && answers.length > 0 ? (
-+            <Button size="xs" variant="secondary" onClick={onFinishMultiple}>
++            <Button
++              size="xs"
++              variant="secondary"
++              onClick={() => {
++                if (trimmedDraft !== "" && !draftIncluded) onCommitCustom(trimmedDraft);
++                onFinishMultiple();
++              }}
++            >
 +              {gt({ context: "button, finish answering a multi-select question" })`Done`}
 +            </Button>
 +          ) : null}
@@ -4624,6 +4704,7 @@ index 0000000000..3c04908877
 +      ? current.filter((value) => value !== optionLabel)
 +      : [...current, optionLabel];
 +    const store = useSortedReplyStore.getState();
++    setOpenQuestionKey(entry.key);
 +    if (next.length === 0) {
 +      store.unqueue(threadRef, entry.key);
 +    } else {
@@ -4682,9 +4763,14 @@ index 0000000000..3c04908877
 +
 +  const handleCommitCustom = (entry: QuestionThreadItem, customText: string) => {
 +    if (entry.item.question.mode === "multiple") {
-+      const optionLabels = new Set(entry.item.question.options.map((option) => option.label));
-+      const keptOptions = (entry.state.answers ?? []).filter((value) => optionLabels.has(value));
-+      handleCommitAnswer(entry.key, [...keptOptions, customText]);
++      setOpenQuestionKey(entry.key);
++      useSortedReplyStore
++        .getState()
++        .answer(
++          threadRef,
++          entry.key,
++          withCustomAnswer(entry.item.question, entry.state.answers ?? [], customText),
++        );
 +      return;
 +    }
 +    handleCommitAnswer(entry.key, [customText]);
@@ -6469,10 +6555,10 @@ index 0000000000..57d195892f
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReply.logic.test.ts b/apps/web/src/components/chat/sorted-reply/sortedReply.logic.test.ts
 new file mode 100644
-index 0000000000..038e38e015
+index 0000000000..b6fcdaa1e6
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortedReply.logic.test.ts
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,264 @@
 +import { describe, expect, it } from "vite-plus/test";
 +import { followUpsFromModel } from "./replyFollowUps.logic";
 +import {
@@ -6490,6 +6576,7 @@ index 0000000000..038e38e015
 +  threadItems,
 +  threadOpenCounts,
 +  uncommittedDraftItems,
++  withCustomAnswer,
 +  type ThreadSortedState,
 +} from "./sortedReplyItems.logic";
 +import {
@@ -6714,6 +6801,27 @@ index 0000000000..038e38e015
 +    );
 +    expect(pickAutoOllamaModel(["custom-small:latest", "qwen3:8b"])).toBe("qwen3:8b");
 +  });
++});
++
++it("keeps ticked options when a multi-select question also gets a typed answer", () => {
++  const targets = {
++    id: "q",
++    question: "Which targets?",
++    context: "",
++    mode: "multiple" as const,
++    options: [
++      { label: "Staging", detail: "", recommended: false },
++      { label: "Canary", detail: "", recommended: false },
++    ],
++    quote: "Which targets?",
++  };
++  expect(withCustomAnswer(targets, ["Staging", "Old text"], "Preview")).toEqual([
++    "Staging",
++    "Preview",
++  ]);
++  expect(withCustomAnswer({ ...targets, mode: "single" }, ["Staging"], "Preview")).toEqual([
++    "Preview",
++  ]);
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReply.logic.ts b/apps/web/src/components/chat/sorted-reply/sortedReply.logic.ts
 new file mode 100644
@@ -7185,10 +7293,10 @@ index 0000000000..d6cd105c51
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReplyItems.logic.ts b/apps/web/src/components/chat/sorted-reply/sortedReplyItems.logic.ts
 new file mode 100644
-index 0000000000..eb3a9993c5
+index 0000000000..e00dc77edc
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortedReplyItems.logic.ts
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,254 @@
 +import * as DateTime from "effect/DateTime";
 +import {
 +  plainText,
@@ -7375,6 +7483,16 @@ index 0000000000..eb3a9993c5
 +      entry.item.kind === "question" &&
 +      (entry.state.customDraft?.trim() ?? "") !== "",
 +  );
++}
++
++export function withCustomAnswer(
++  question: SortedQuestion,
++  answers: ReadonlyArray<string>,
++  customText: string,
++): ReadonlyArray<string> {
++  if (question.mode !== "multiple") return [customText];
++  const labels = new Set(question.options.map((option) => option.label));
++  return [...answers.filter((value) => labels.has(value)), customText];
 +}
 +
 +function quoted(text: string): string {
@@ -8372,55 +8490,3 @@ index c1e51217d7..5384cc9647 100644
        <GuestShareDialogHost />
        <ThreadHandoffDialogHost />
        <ThreadWorkspaceDialogHost />
-diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
-index 51b95565d4..02129cf616 100644
---- a/pnpm-lock.yaml
-+++ b/pnpm-lock.yaml
-@@ -6,6 +6,9 @@ importers:
-   .:
-     configDependencies: {}
-     packageManagerDependencies:
-+      '@pnpm/exe':
-+        specifier: 12.26.0
-+        version: 12.26.0
-       pnpm:
-         specifier: 12.26.0
-         version: 12.26.0
-@@ -100,6 +103,11 @@ packages:
-     cpu: [x64]
-     os: [win32]
- 
-+  '@pnpm/exe@12.26.0':
-+    resolution: {integrity: sha512-sDQpHj6oNTPfNOpGiYXmNSrHR8cTxgbe/erQW3DvUkuI0ewEJ6rcV/NHo8npMM6WM00aZl3svSlpSgWRFZGtNw==}
-+    engines: {node: '>=18'}
-+    hasBin: true
-+
-   pnpm@12.26.0:
-     resolution: {integrity: sha512-W05eCOcD3LyL/gkedH0c9ws0Sdlto5E3sFDLSQTz6qTOPPnkX7CaMpCmTwPY6LNw+VuQ75qTf9APs5+DNINFqQ==}
-     engines: {node: '>=18'}
-@@ -155,6 +163,25 @@ snapshots:
-   '@pnpm/exe.win32-x64@12.26.0':
-     optional: true
- 
-+  '@pnpm/exe@12.26.0':
-+    optionalDependencies:
-+      '@pnpm/exe.android-arm64': 12.26.0
-+      '@pnpm/exe.android-x64': 12.26.0
-+      '@pnpm/exe.darwin-arm64': 12.26.0
-+      '@pnpm/exe.darwin-x64': 12.26.0
-+      '@pnpm/exe.freebsd-x64': 12.26.0
-+      '@pnpm/exe.linux-arm64': 12.26.0
-+      '@pnpm/exe.linux-arm64-musl': 12.26.0
-+      '@pnpm/exe.linux-loong64': 12.26.0
-+      '@pnpm/exe.linux-ppc64': 12.26.0
-+      '@pnpm/exe.linux-riscv64': 12.26.0
-+      '@pnpm/exe.linux-s390x': 12.26.0
-+      '@pnpm/exe.linux-x64': 12.26.0
-+      '@pnpm/exe.linux-x64-musl': 12.26.0
-+      '@pnpm/exe.netbsd-x64': 12.26.0
-+      '@pnpm/exe.win32-arm64': 12.26.0
-+      '@pnpm/exe.win32-x64': 12.26.0
-+
-   pnpm@12.26.0:
-     optionalDependencies:
-       '@pnpm/exe.android-arm64': 12.26.0
