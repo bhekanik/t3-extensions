@@ -13,7 +13,7 @@ The screenshots show the real app with made-up project data.
 ## Before you install
 
 - **T3 Code desktop 0.1.17.** Check **About T3 Code**. Other versions are not tested, and the web and mobile apps cannot load custom frontends.
-- **A model to do the sorting.** Use [Ollama](https://ollama.com/download) on your computer, or any OpenAI-compatible API.
+- **A model to do the sorting.** Use a free model on your computer, or an API key from a service such as OpenAI, Anthropic or Google Gemini. The app helps you [connect one](#connect-a-sorting-model).
 - **Node.js 18 or newer**, only if you install with `npx`.
 
 A custom frontend runs with the same permissions as T3 Code. It can read your threads and run commands. Read the [patch](patches/sorted-reply-0.1.17.patch) or [build it yourself](#build-it-yourself) if you want to check it first.
@@ -27,7 +27,7 @@ A custom frontend runs with the same permissions as T3 Code. It can read your th
    ```
 
 2. In T3 Code, open **View → Use Custom Frontend…**, paste `~/.t3-extensions/active`, and choose **Trust and Use**.
-3. [Connect a sorting model](#connect-a-sorting-model).
+3. T3 Code reloads. If no sorting model is ready, the setup opens by itself. Choose one of the [four ways to sort](#connect-a-sorting-model).
 
 To go back, choose **View → Restore Bundled Frontend**. To update later, run `npx t3extensions update`.
 
@@ -45,39 +45,76 @@ Then paste `~/sorted-reply` in step 2.
 
 ## Connect a sorting model
 
-### Ollama, on your computer
+A small model reads each finished reply and finds the questions and tasks in it. The setup shows what is already on your computer and what each choice needs. To open it later, press `Cmd+Shift+Y` (`Ctrl+Shift+Y` on Windows and Linux) and choose **Sorting**.
 
-1. Install [Ollama](https://ollama.com/download) and pull a model. I use [inkling-2-mini](https://ollama.com/library/inkling-2-mini).
-
-   ```bash
-   ollama pull inkling-2-mini
-   ```
-
-2. Let T3 Code call Ollama. On macOS, run this, then quit and reopen Ollama:
-
-   ```bash
-   launchctl setenv OLLAMA_ORIGINS "t3code://*"
-   ```
-
-   macOS forgets this when you restart your computer. For Windows and Linux, see [how to set Ollama variables](https://docs.ollama.com/faq#how-do-i-configure-ollama-server).
-
-Sorted Reply finds your installed models by itself.
-
-### OpenAI-compatible API
-
-Open **Needs you** with `Cmd+Shift+Y` (`Ctrl+Shift+Y` on Windows and Linux), choose **Model**, then **Add provider**. Enter a key, pick a model and choose **Test**.
-
-| Provider | What you need |
-| --- | --- |
-| [OpenRouter](https://openrouter.ai/docs) | An [API key](https://openrouter.ai/settings/keys) |
-| [Together](https://docs.together.ai) | An API key |
-| [LM Studio](https://lmstudio.ai/docs/developer/core/server) | The local server running, with [**Enable CORS**](https://lmstudio.ai/docs/developer/core/server/settings) on |
-| Anything else | A base URL that ends before `/chat/completions`, and a server that allows cross-origin requests |
+| Choose | If you | Replies go to | Cost |
+| --- | --- | --- | --- |
+| [Ollama](#ollama-on-your-computer) | have 8 GB of memory or more, and want replies to stay on your computer | Nowhere | Free |
+| [An API key](#an-api-key) | want the best results with nothing to download | That service | Less than 0.1 cents for each reply with a small model |
+| [LM Studio](#lm-studio-on-your-computer) | already use LM Studio | Nowhere | Free |
+| [Another server](#another-server) | run your own model server | That server | Yours |
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="previews/model-dark.webp">
-  <img alt="Sorting model settings with templates for OpenRouter, Together, LM Studio, Ollama and any OpenAI-compatible API" src="previews/model-light.webp" width="640">
+  <source media="(prefers-color-scheme: dark)" srcset="previews/setup-dark.webp">
+  <img alt="The setup with four choices: Ollama, an API key, LM Studio and another server. Each says what it needs and where replies go." src="previews/setup-light.webp" width="560">
 </picture>
+
+After you connect a model, it sorts a sample reply so you can see the result. The setup uses a new service only after that sample works.
+
+### Ollama, on your computer
+
+1. Install [Ollama](https://ollama.com/download) and open it. The setup notices it within a few seconds.
+2. If the setup asks for permission, copy the command that it shows and run it in a terminal. Ollama accepts only apps it knows, and this command adds T3 Code to its list.
+3. Choose **Download** next to a model.
+
+| Model | Download | Memory | Score in my test | Time for each reply |
+| --- | --- | --- | --- | --- |
+| [gemma4](https://ollama.com/library/gemma4) | 9.6 GB | 16 GB | 9.8 of 10 | About 4 seconds |
+| [gemma3:4b](https://ollama.com/library/gemma3) | 3.3 GB | 8 GB | 7.6 of 10 | About 5 seconds |
+
+The test sorts nine made-up replies on my Mac and counts the questions, options and tasks that come out right. The first reply takes longer, because Ollama loads the model.
+
+If you already have a suitable model in Ollama, sorting starts with no setup. Sorted Reply never picks one of Ollama's cloud models by itself.
+
+<details>
+<summary>What the permission command changes, and how to undo it</summary>
+
+It adds `t3code://*` to `OLLAMA_ORIGINS`, keeps the addresses that you already allowed, and restarts Ollama. On macOS it also adds a small login item, because macOS forgets the setting when you restart.
+
+To undo it on macOS, run this and then reopen Ollama:
+
+```bash
+rm ~/Library/LaunchAgents/sorted-reply.ollama.plist
+launchctl unsetenv OLLAMA_ORIGINS
+```
+
+On Linux, delete `/etc/systemd/system/ollama.service.d/zz-t3code.conf` and restart the service. On Windows, remove `t3code://*` from the `OLLAMA_ORIGINS` user variable.
+
+</details>
+
+### An API key
+
+Paste the key and choose **Connect**. The setup recognises the service from most keys and suggests its newest small model.
+
+| Service | Get a key |
+| --- | --- |
+| Anthropic | [platform.claude.com](https://platform.claude.com/settings/keys) |
+| OpenAI | [platform.openai.com](https://platform.openai.com/api-keys) |
+| Google Gemini | [aistudio.google.com](https://aistudio.google.com/apikey) |
+| OpenRouter | [openrouter.ai](https://openrouter.ai/settings/keys) |
+| Groq, Mistral, DeepSeek, xAI, Together, Fireworks, Vercel AI Gateway | Pick the service in the setup, then follow its link |
+
+Claude Haiku 5.5, through OpenRouter, scored 10 of 10 in the same test. For the other services I checked only that T3 Code reaches them and reads their errors, not how well they sort.
+
+A ChatGPT or Claude subscription does not include an API key. Use a key with a spending limit, because T3 Code saves it without encryption.
+
+### LM Studio, on your computer
+
+Load a model in [LM Studio](https://lmstudio.ai), then run the command that the setup shows. It starts LM Studio's server with cross-origin requests on. While that server runs, websites that you open can also reach it.
+
+### Another server
+
+Enter an address that ends before `/chat/completions`, for example `http://192.168.1.20:8000/v1`. The server must be OpenAI-compatible and allow cross-origin requests from `t3code://app`.
 
 ## What you get
 
@@ -109,11 +146,34 @@ Nothing goes to the agent until you send it. The tray above the message box coll
 
 ### See every thread that needs you
 
-**Needs you** lists the open questions and tasks from all your threads. Answer them there without opening each thread. The sidebar shows a count on each thread that waits on you.
+**Needs you** lists the open questions and tasks from all your threads. Answer them there, then send every answer to its own thread at once. Search by any word or show one project.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="previews/needs-you-dark.webp">
-  <img alt="The Needs you window with open questions and tasks from two threads" src="previews/needs-you-light.webp" width="560">
+  <img alt="The Needs you window with open questions and tasks from two threads, a search field and a list of views" src="previews/needs-you-light.webp" width="720">
+</picture>
+
+### Plan the tasks
+
+Give a task a date, a flag, a checklist and private notes, or add your own tasks. Private notes never go to an agent.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="previews/tasks-dark.webp">
+  <img alt="The Tasks view with tasks for today and for next week. One is open and shows its checklist and private notes." src="previews/tasks-light.webp" width="720">
+</picture>
+
+### Catch up and read
+
+- **Updates** shows the result of each finished reply for three days, or until you have seen it.
+- **Reading** opens long replies at a comfortable width and keeps your place.
+- **Outputs** lists the pull requests, files and links from the last seven days.
+- **Done** lists what you answered, finished or dismissed. You can reopen each item.
+
+Items that you leave untouched for 14 days move to **Done** by themselves, except tasks with a date, a flag, a checklist or notes.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="previews/reader-dark.webp">
+  <img alt="A long report in the reader, with buttons for its sections, the text size and Mark as read" src="previews/reader-light.webp" width="720">
 </picture>
 
 ### Shortcuts
@@ -127,14 +187,15 @@ Nothing goes to the agent until you send it. The tray above the message box coll
 
 ## Where your data goes
 
-- With Ollama on your computer, replies stay on your computer.
-- With a hosted API, the finished reply and some of your recent messages go to that provider. Check its privacy terms first.
-- Your answers, ticks, settings and API keys are stored in T3 Code on this device. The API keys are not encrypted. Nothing syncs to other devices.
+- With a model on your computer, replies stay on your computer.
+- With a hosted service, each finished reply goes to that service. So do the project name, the thread title, some of your recent messages, and your open questions and tasks from that thread. Check the service's privacy terms first.
+- Your answers, plans, notes, settings and API keys are stored in T3 Code on this device. The API keys are not encrypted. Nothing syncs to other devices.
 
 ## Limits
 
-- Replies shorter than 500 characters or longer than 24,000 stay as they are.
-- Sorting took up to 27 seconds per reply on my Mac with inkling-2-mini. You can read the original while it runs.
+- Replies shorter than 500 characters are not sorted. They appear in **Updates**.
+- For replies longer than 24,000 characters, the model reads the parts that ask for something in full and shortened versions of the rest. You still see all the text.
+- The model can miss or misread an item. The original reply is always one click away.
 - T3 Code loads one custom frontend at a time.
 - Each T3 Code release needs a new Sorted Reply build. After T3 Code updates, run `npx t3extensions update`, or restore the bundled frontend until a build is ready.
 
@@ -142,7 +203,8 @@ Nothing goes to the agent until you send it. The tray above the message box coll
 
 | You see | Do this |
 | --- | --- |
-| Replies stay unsorted, or **Retry sort** appears | Open **Needs you → Model** and choose **Test**. With Ollama, check `OLLAMA_ORIGINS` and restart Ollama. |
+| **Could not sort this reply**, or a warning on the **Needs you** button | Open **Needs you**. It names the cause, and **Fix** opens the setup at the right step. Missed replies are sorted when the model works again. |
+| Setup says Ollama needs permission after you ran the command | Quit Ollama from the menu bar or system tray, then open it again. |
 | `No versions available for t3extensions` | Your npm blocks new packages with `min-release-age`. Use [Install without npx](#install). |
 | The window is blank | Choose **View → Restore Bundled Frontend**. |
 | Something else | [Open an issue](https://github.com/bhekanik/t3-extensions/issues) with your T3 Code version. |
