@@ -76,7 +76,7 @@ Open **Needs you** with `Cmd+Shift+Y` (`Ctrl+Shift+Y` on Windows and Linux), cho
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="previews/model-dark.webp">
-  <img alt="Sorting model settings with templates for OpenRouter, Together, LM Studio, Ollama and any OpenAI-compatible API" src="previews/model-light.webp">
+  <img alt="Sorting model settings with templates for OpenRouter, Together, LM Studio, Ollama and any OpenAI-compatible API" src="previews/model-light.webp" width="640">
 </picture>
 
 ## What you get
@@ -95,7 +95,7 @@ Click an option, press its number, or write your own answer. Multiple-choice que
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="previews/multiple-choice-dark.webp">
-  <img alt="A multiple-choice question with Staging and Canary ticked, and a Done button" src="previews/multiple-choice-light.webp">
+  <img alt="A multiple-choice question with Staging and Canary ticked, and a Done button" src="previews/multiple-choice-light.webp" width="640">
 </picture>
 
 ### Send everything as one message
@@ -104,7 +104,7 @@ Nothing goes to the agent until you send it. The tray above the message box coll
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="previews/tray-dark.webp">
-  <img alt="The tray with three items ready to send and two still open from earlier replies" src="previews/tray-light.webp">
+  <img alt="The tray with three items ready to send and two still open from earlier replies" src="previews/tray-light.webp" width="640">
 </picture>
 
 ### See every thread that needs you
@@ -113,7 +113,7 @@ Nothing goes to the agent until you send it. The tray above the message box coll
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="previews/needs-you-dark.webp">
-  <img alt="The Needs you window with open questions and tasks from two threads" src="previews/needs-you-light.webp">
+  <img alt="The Needs you window with open questions and tasks from two threads" src="previews/needs-you-light.webp" width="560">
 </picture>
 
 ### Shortcuts
