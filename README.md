@@ -164,12 +164,12 @@ Give a task a date, a flag, a checklist and private notes, or add your own tasks
 
 ### Catch up and read
 
-- **Updates** shows the result of each finished reply for three days, or until you have seen it.
-- **Reading** opens long replies at a comfortable width and keeps your place.
+- **Updates** shows the newest result of each thread for three days. It leaves sooner when you open the thread, reply in it, settle it or archive it.
+- **Reading** keeps long replies for 14 days, or until you read them, settle the thread or archive it. The reader opens beside the list of views and keeps your place.
 - **Outputs** lists the pull requests, files and links from the last seven days.
 - **Done** lists what you answered, finished or dismissed. You can reopen each item.
 
-Items that you leave untouched for 14 days move to **Done** by themselves, except tasks with a date, a flag, a checklist or notes.
+Open questions and tasks move to **Done** by themselves when you settle or archive their thread, or after 14 days without a change. Tasks with a date, a flag, a checklist or notes stay. If you un-settle or unarchive the thread, the items that left with it come back.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="previews/reader-dark.webp">

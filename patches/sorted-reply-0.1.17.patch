@@ -374,10 +374,10 @@ index 0000000000..038e21f81b
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/DeskDone.tsx b/apps/web/src/components/chat/sorted-reply/DeskDone.tsx
 new file mode 100644
-index 0000000000..29ad976576
+index 0000000000..39860d6e51
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/DeskDone.tsx
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,126 @@
 +import { T, useGT } from "gt-react";
 +import { HistoryIcon, RotateCcwIcon } from "lucide-react";
 +import { useState } from "react";
@@ -404,6 +404,7 @@ index 0000000000..29ad976576
 +    done: gt`Done`,
 +    dismissed: gt`Dismissed`,
 +    left: gt`Untouched for 14 days`,
++    closed: gt`Thread settled or archived`,
 +    settled: gt`Settled in the thread`,
 +  };
 +  const reopen = () => {
@@ -641,18 +642,19 @@ index 0000000000..b50eb0079d
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/DeskParts.tsx b/apps/web/src/components/chat/sorted-reply/DeskParts.tsx
 new file mode 100644
-index 0000000000..705f9cf3ff
+index 0000000000..05de8088e0
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/DeskParts.tsx
-@@ -0,0 +1,148 @@
-+import { useGT } from "gt-react";
+@@ -0,0 +1,164 @@
++import { T, useGT } from "gt-react";
 +import type { LucideIcon } from "lucide-react";
 +import type { ReactNode } from "react";
 +import { cn } from "~/lib/utils";
 +import { formatRelativeTimeLabel } from "~/timestampFormat";
 +import ChatMarkdown from "../../ChatMarkdown";
++import { Badge } from "../../ui/badge";
 +import { Button } from "../../ui/button";
-+import type { DeskThread } from "./desk.logic";
++import type { DeskThread, EarlierReason } from "./desk.logic";
 +import { useOpenThread } from "./useThreadMessenger";
 +
 +const FOCUSABLE = "button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])";
@@ -711,6 +713,21 @@ index 0000000000..705f9cf3ff
 +        {formatRelativeTimeLabel(at)}
 +      </time>
 +    </div>
++  );
++}
++
++export function EarlierBadge({ reason }: { readonly reason: EarlierReason }) {
++  if (reason === "seen") return null;
++  return (
++    <Badge size="sm" variant="outline">
++      {reason === "settled" ? (
++        <T>Thread settled</T>
++      ) : reason === "answered" ? (
++        <T>You replied</T>
++      ) : (
++        <T>Newer reply</T>
++      )}
++    </Badge>
 +  );
 +}
 +
@@ -795,15 +812,16 @@ index 0000000000..705f9cf3ff
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/DeskReading.tsx b/apps/web/src/components/chat/sorted-reply/DeskReading.tsx
 new file mode 100644
-index 0000000000..932d112049
+index 0000000000..2bdeb2a2ee
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/DeskReading.tsx
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,309 @@
 +import { T, useGT } from "gt-react";
 +import { ArrowLeftIcon, ArrowUpRightIcon, BookOpenIcon, CheckIcon } from "lucide-react";
 +import { useEffect, useRef } from "react";
 +import { observeResize } from "~/lib/observeResize";
 +import { cn } from "~/lib/utils";
++import { formatRelativeTimeLabel } from "~/timestampFormat";
 +import { Badge } from "../../ui/badge";
 +import { Button } from "../../ui/button";
 +import { Toggle, ToggleGroup } from "../../ui/toggle-group";
@@ -813,10 +831,16 @@ index 0000000000..932d112049
 +  DeskGroup,
 +  DeskList,
 +  DeskMarkdown,
++  EarlierBadge,
 +  keepFocusNear,
 +  ThreadLine,
 +} from "./DeskParts";
-+import { readingMinutes, type DeskReply } from "./desk.logic";
++import {
++  readingMinutes,
++  type DeskReply,
++  type EarlierReason,
++  type EarlierReply,
++} from "./desk.logic";
 +import { useDeskStore, type ReaderTextSize } from "./deskStore";
 +import { useNeedsYouSheetStore } from "./needsYouStore";
 +import { plainText } from "./sortedReply.logic";
@@ -834,7 +858,13 @@ index 0000000000..932d112049
 +  return plainText(line.replace(/^[#>\s*-]+/, ""));
 +}
 +
-+function ReadingRow({ reply }: { readonly reply: DeskReply }) {
++function ReadingRow({
++  reply,
++  reason,
++}: {
++  readonly reply: DeskReply;
++  readonly reason: EarlierReason | null;
++}) {
 +  const gt = useGT();
 +  const place = useDeskStore((state) => state.reading[reply.key]);
 +  const percent = Math.round((place?.position ?? 0) * 100);
@@ -858,28 +888,31 @@ index 0000000000..932d112049
 +            {gt`${{ percent }}% read`}
 +          </Badge>
 +        ) : null}
++        {reason === null ? null : <EarlierBadge reason={reason} />}
 +      </div>
 +    </li>
 +  );
 +}
 +
 +export function DeskReading({
-+  replies,
++  toRead,
++  earlier,
 +  filtered,
 +}: {
-+  readonly replies: ReadonlyArray<DeskReply>;
++  readonly toRead: ReadonlyArray<DeskReply>;
++  readonly earlier: ReadonlyArray<EarlierReply>;
 +  readonly filtered: boolean;
 +}) {
-+  const reading = useDeskStore((state) => state.reading);
-+  const toRead = replies.filter(({ key }) => !reading[key]?.finished);
-+  const finished = replies.filter(({ key }) => reading[key]?.finished);
-+  if (replies.length === 0) {
++  if (toRead.length + earlier.length === 0) {
 +    return (
 +      <DeskEmpty
 +        icon={BookOpenIcon}
 +        title={filtered ? <T>No long reply matches</T> : <T>No long replies</T>}
 +      >
-+        <T>Reports and other long replies from the last 14 days come here to read in peace.</T>
++        <T>
++          Reports and other long replies stay here for 14 days, or until you read them, settle the
++          thread or archive it.
++        </T>
 +      </DeskEmpty>
 +    );
 +  }
@@ -889,16 +922,16 @@ index 0000000000..932d112049
 +        <DeskGroup title={<T>To read</T>} count={toRead.length}>
 +          <DeskList>
 +            {toRead.map((reply) => (
-+              <ReadingRow key={reply.key} reply={reply} />
++              <ReadingRow key={reply.key} reply={reply} reason={null} />
 +            ))}
 +          </DeskList>
 +        </DeskGroup>
 +      )}
-+      {finished.length === 0 ? null : (
-+        <DeskGroup title={<T>Read</T>} count={finished.length}>
++      {earlier.length === 0 ? null : (
++        <DeskGroup title={<T>Read or out of date</T>} count={earlier.length}>
 +          <DeskList>
-+            {finished.map((reply) => (
-+              <ReadingRow key={reply.key} reply={reply} />
++            {earlier.map(({ reply, reason }) => (
++              <ReadingRow key={reply.key} reply={reply} reason={reason} />
 +            ))}
 +          </DeskList>
 +        </DeskGroup>
@@ -909,7 +942,8 @@ index 0000000000..932d112049
 +
 +function keepPlace(key: string, position: number) {
 +  const desk = useDeskStore.getState();
-+  if (!desk.reading[key]?.finished) desk.savePlace(key, { position });
++  const finished = desk.reading[key]?.finished;
++  if (!finished) desk.savePlace(key, { position, ...(finished === false ? { finished } : {}) });
 +}
 +
 +function goBack() {
@@ -917,11 +951,16 @@ index 0000000000..932d112049
 +  useNeedsYouSheetStore.getState().openReader(null);
 +}
 +
-+export function DeskReader({ reply }: { readonly reply: DeskReply }) {
++export function DeskReader({
++  reply,
++  finished,
++}: {
++  readonly reply: DeskReply;
++  readonly finished: boolean;
++}) {
 +  const gt = useGT();
 +  const openThread = useOpenThread();
 +  const textSize = useDeskStore((state) => state.textSize);
-+  const finished = useDeskStore((state) => state.reading[reply.key]?.finished === true);
 +  const scrollerRef = useRef<HTMLDivElement>(null);
 +  const unsaved = useRef<{ readonly timer: number; readonly position: number } | null>(null);
 +  const sections = reply.sorted?.sections ?? [];
@@ -1029,6 +1068,20 @@ index 0000000000..932d112049
 +      >
 +        <article className="mx-auto flex max-w-[60ch] flex-col gap-6">
 +          <header className="flex flex-col gap-3">
++            <div className="flex flex-col gap-1">
++              <h2 dir="auto" className="text-xl font-semibold text-balance text-foreground">
++                {reply.thread.title}
++              </h2>
++              <p className="text-xs text-muted-foreground tabular-nums">
++                {[
++                  reply.thread.projectName,
++                  gt`${{ minutes: readingMinutes(reply) }} min to read`,
++                  formatRelativeTimeLabel(reply.createdAt),
++                ]
++                  .filter(Boolean)
++                  .join(" · ")}
++              </p>
++            </div>
 +            {named.length < 2 ? null : (
 +              <nav aria-label={gt`Sections`} className="flex flex-wrap gap-1.5">
 +                {named.map(({ title, index }) => (
@@ -1391,10 +1444,10 @@ index 0000000000..e47768eec7
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/DeskUpdates.tsx b/apps/web/src/components/chat/sorted-reply/DeskUpdates.tsx
 new file mode 100644
-index 0000000000..6cef80950d
+index 0000000000..a8f47d254f
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/DeskUpdates.tsx
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,149 @@
 +import { T, useGT } from "gt-react";
 +import {
 +  BookOpenIcon,
@@ -1411,18 +1464,31 @@ index 0000000000..6cef80950d
 +  DeskGroup,
 +  DeskList,
 +  DeskMarkdown,
++  EarlierBadge,
 +  keepFocusNear,
 +  MoreButton,
 +  ThreadLine,
 +} from "./DeskParts";
-+import { readingMinutes, type DeskReply } from "./desk.logic";
++import {
++  readingMinutes,
++  type DeskReply,
++  type EarlierReason,
++  type EarlierReply,
++} from "./desk.logic";
 +import { useDeskStore } from "./deskStore";
 +import { useNeedsYouSheetStore } from "./needsYouStore";
 +
 +const PAGE = 20;
 +
-+function UpdateRow({ reply, seen }: { readonly reply: DeskReply; readonly seen: boolean }) {
++function UpdateRow({
++  reply,
++  reason,
++}: {
++  readonly reply: DeskReply;
++  readonly reason: EarlierReason | null;
++}) {
 +  const gt = useGT();
++  const seen = reason !== null;
 +  const title = reply.thread.title;
 +  const mark = () => {
 +    keepFocusNear();
@@ -1432,7 +1498,10 @@ index 0000000000..6cef80950d
 +  return (
 +    <li className="flex flex-col gap-2 px-3.5 py-3">
 +      <div className="flex items-start justify-between gap-2">
-+        <ThreadLine thread={reply.thread} at={reply.createdAt} className="min-h-6 flex-1" />
++        <div className="flex min-h-6 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
++          <ThreadLine thread={reply.thread} at={reply.createdAt} />
++          {reason === null ? null : <EarlierBadge reason={reason} />}
++        </div>
 +        <Button
 +          size="xs"
 +          variant="ghost-muted"
@@ -1462,17 +1531,16 @@ index 0000000000..6cef80950d
 +}
 +
 +export function DeskUpdates({
-+  replies,
++  fresh,
++  earlier,
 +  filtered,
 +}: {
-+  readonly replies: ReadonlyArray<DeskReply>;
++  readonly fresh: ReadonlyArray<DeskReply>;
++  readonly earlier: ReadonlyArray<EarlierReply>;
 +  readonly filtered: boolean;
 +}) {
-+  const seen = useDeskStore((state) => state.seen);
-+  const [showSeen, setShowSeen] = useState(false);
++  const [showEarlier, setShowEarlier] = useState(false);
 +  const [limit, setLimit] = useState(PAGE);
-+  const fresh = replies.filter(({ key }) => seen[key] === undefined);
-+  const old = replies.filter(({ key }) => seen[key] !== undefined);
 +  return (
 +    <div className="flex flex-col gap-4">
 +      {fresh.length === 0 ? (
@@ -1480,7 +1548,10 @@ index 0000000000..6cef80950d
 +          icon={NewspaperIcon}
 +          title={filtered ? <T>No new update matches</T> : <T>You are up to date</T>}
 +        >
-+          <T>Each finished reply puts its result here for 3 days, or until you have seen it.</T>
++          <T>
++            The newest result of each thread stays here for 3 days. It leaves sooner when you open
++            the thread, reply in it, settle it or archive it.
++          </T>
 +        </DeskEmpty>
 +      ) : (
 +        <>
@@ -1500,7 +1571,7 @@ index 0000000000..6cef80950d
 +          </Button>
 +          <DeskList>
 +            {fresh.slice(0, limit).map((reply) => (
-+              <UpdateRow key={reply.key} reply={reply} seen={false} />
++              <UpdateRow key={reply.key} reply={reply} reason={null} />
 +            ))}
 +          </DeskList>
 +          {fresh.length > limit ? (
@@ -1510,17 +1581,17 @@ index 0000000000..6cef80950d
 +          ) : null}
 +        </>
 +      )}
-+      {old.length === 0 ? null : showSeen ? (
-+        <DeskGroup title={<T>Seen</T>} count={old.length}>
++      {earlier.length === 0 ? null : showEarlier ? (
++        <DeskGroup title={<T>Earlier</T>} count={earlier.length}>
 +          <DeskList>
-+            {old.slice(0, limit).map((reply) => (
-+              <UpdateRow key={reply.key} reply={reply} seen />
++            {earlier.slice(0, limit).map(({ reply, reason }) => (
++              <UpdateRow key={reply.key} reply={reply} reason={reason} />
 +            ))}
 +          </DeskList>
 +        </DeskGroup>
 +      ) : (
-+        <MoreButton onClick={() => setShowSeen(true)}>
-+          <T>Show seen updates</T>
++        <MoreButton onClick={() => setShowEarlier(true)}>
++          <T>Show earlier updates</T>
 +        </MoreButton>
 +      )}
 +    </div>
@@ -1899,11 +1970,10 @@ index 0000000000..b2d8d260e5
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx
 new file mode 100644
-index 0000000000..b8a54b6a43
+index 0000000000..349a329f04
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx
-@@ -0,0 +1,1505 @@
-+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+@@ -0,0 +1,1494 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { part, plural, T, useGT } from "gt-react";
 +import {
@@ -1928,8 +1998,6 @@ index 0000000000..b8a54b6a43
 +import { useNowMinute } from "~/hooks/useNowMinute";
 +import { isEditableFocused } from "~/lib/editableFocus";
 +import { cn, isMacPlatform } from "~/lib/utils";
-+import { readThreadShell, useThreadRefs } from "~/state/entities";
-+import { formatRelativeTimeLabel } from "~/timestampFormat";
 +import { textDirection } from "~/textDirection";
 +import { Badge } from "../../ui/badge";
 +import { Button } from "../../ui/button";
@@ -1960,16 +2028,15 @@ index 0000000000..b8a54b6a43
 +import { InlineRichText } from "./InlineRichText";
 +import {
 +  collectOutputs,
-+  isRecent,
-+  longReplies,
 +  matchesWords,
-+  readingMinutes,
 +  replyMarkdown,
-+  UPDATE_DAYS,
++  splitReading,
++  splitUpdates,
 +  type DeskReply,
 +  type DeskThread,
 +} from "./desk.logic";
 +import { deskDone, deskItems, deskReplies, deskTasks, type DeskThreadItems } from "./deskEntries";
++import { useDeskShells } from "./deskShells";
 +import { useDeskStore } from "./deskStore";
 +import { useNeedsYouSheetStore, type DeskView } from "./needsYouStore";
 +import { plainText, type SortedQuestion, type SortedTodo } from "./sortedReply.logic";
@@ -2077,16 +2144,11 @@ index 0000000000..b8a54b6a43
 +  const byThread = useSortedReplyStore((state) => state.byThread);
 +  const toggle = useNeedsYouSheetStore((state) => state.toggle);
 +  const { isMobile, setOpenMobile } = useSidebarMobile();
-+  const threadRefs = useThreadRefs();
-+  void threadRefs.length;
 +
 +  let questions = 0;
 +  let todos = 0;
 +  let queued = 0;
-+  for (const [key, thread] of Object.entries(byThread)) {
-+    const ref = parseScopedThreadKey(key);
-+    if (!ref) continue;
-+    if (readThreadShell(ref)?.archivedAt != null) continue;
++  for (const thread of Object.values(byThread)) {
 +    const counts = threadOpenCounts(thread);
 +    questions += counts.questions;
 +    todos += counts.todos;
@@ -3042,17 +3104,18 @@ index 0000000000..b8a54b6a43
 +  const ownTasks = useDeskStore((state) => state.ownTasks);
 +  const shortReplies = useDeskStore((state) => state.shortReplies);
 +  const seen = useDeskStore((state) => state.seen);
++  const keptNew = useDeskStore((state) => state.keptNew);
 +  const reading = useDeskStore((state) => state.reading);
 +  const [filter, setFilter] = useState<FilterKind>("all");
 +  const [errorByKey, setErrorByKey] = useState<Readonly<Record<string, string>>>({});
 +  const today = useToday();
 +  const minute = useNowMinute();
 +  const now = Date.parse(`${minute}Z`);
-+  void useThreadRefs().length;
++  const shells = useDeskShells();
 +
 +  const untitled = gt`Untitled thread`;
-+  const allThreads = deskItems(byThread, untitled);
-+  const allReplies = deskReplies(byThread, shortReplies, untitled);
++  const allThreads = deskItems(byThread, shells, untitled);
++  const allReplies = deskReplies(byThread, shortReplies, shells, untitled);
 +  const projects = new Map(
 +    [...allThreads.map(({ thread }) => thread), ...allReplies.map(({ thread }) => thread)].flatMap(
 +      ({ projectKey: key, projectName }) =>
@@ -3073,10 +3136,10 @@ index 0000000000..b8a54b6a43
 +      ? matches(null, [task.title, task.plan.notes ?? ""])
 +      : matches(task.thread, itemWords(task.entry)),
 +  );
-+  const updates = replies.filter(
-+    (reply) => isRecent(reply.createdAt, UPDATE_DAYS, now) && matchesReply(reply),
-+  );
-+  const longOnes = longReplies(replies, reading, now).filter(matchesReply);
++  const updates = splitUpdates(replies, seen, keptNew, now);
++  const freshUpdates = updates.current.filter(matchesReply);
++  const longOnes = splitReading(replies, reading, now);
++  const toRead = longOnes.current.filter(matchesReply);
 +  const outputs = collectOutputs(replies).filter(({ label, target, reply }) =>
 +    matches(reply.thread, [label, target]),
 +  );
@@ -3210,13 +3273,13 @@ index 0000000000..b8a54b6a43
 +      view: "updates",
 +      label: gt`Updates`,
 +      icon: NewspaperIcon,
-+      count: updates.filter(({ key }) => seen[key] === undefined).length,
++      count: freshUpdates.length,
 +    },
 +    {
 +      view: "reading",
 +      label: gt`Reading`,
 +      icon: BookOpenIcon,
-+      count: longOnes.filter(({ key }) => !reading[key]?.finished).length,
++      count: toRead.length,
 +    },
 +    { view: "outputs", label: gt`Outputs`, icon: PackageIcon, count: 0 },
 +    { view: "done", label: gt`Done`, icon: HistoryIcon, count: 0 },
@@ -3231,70 +3294,59 @@ index 0000000000..b8a54b6a43
 +
 +  return (
 +    <>
-+      {readerReply !== undefined ? (
-+        <DialogHeader>
-+          <div className="pe-10">
++      <DialogHeader>
++        <div className="flex items-start justify-between gap-2 pe-10">
++          <div className="min-w-0 flex-1">
 +            <DialogTitle>
-+              <span dir="auto">{readerReply.thread.title}</span>
++              <T>Needs you</T>
 +            </DialogTitle>
 +            <DialogDescription>
-+              {[
-+                readerReply.thread.projectName,
-+                gt`${{ minutes: readingMinutes(readerReply) }} min to read`,
-+                formatRelativeTimeLabel(readerReply.createdAt),
-+              ]
-+                .filter(Boolean)
-+                .join(" · ")}
++              {totalAll === 0 && dueToday === 0
++                ? gt`Decisions, tasks and results from all your threads.`
++                : [
++                    gt`${plural(
++                      { count: totalQuestions },
++                      {
++                        one: part`${{ count: totalQuestions }} question`,
++                        other: part`${{ count: totalQuestions }} questions`,
++                      },
++                    )}`,
++                    gt`${plural(
++                      { count: tasks.length },
++                      {
++                        one: part`${{ count: tasks.length }} task`,
++                        other: part`${{ count: tasks.length }} tasks`,
++                      },
++                    )}`,
++                    ...(dueToday === 0 ? [] : [gt`${{ count: dueToday }} for today`]),
++                  ].join(" · ")}
 +            </DialogDescription>
 +          </div>
-+        </DialogHeader>
-+      ) : (
-+        <DialogHeader>
-+          <div className="flex items-start justify-between gap-2 pe-10">
-+            <div className="min-w-0 flex-1">
-+              <DialogTitle>
-+                <T>Needs you</T>
-+              </DialogTitle>
-+              <DialogDescription>
-+                {totalAll === 0 && dueToday === 0
-+                  ? gt`Decisions, tasks and results from all your threads.`
-+                  : [
-+                      gt`${plural(
-+                        { count: totalQuestions },
-+                        {
-+                          one: part`${{ count: totalQuestions }} question`,
-+                          other: part`${{ count: totalQuestions }} questions`,
-+                        },
-+                      )}`,
-+                      gt`${plural(
-+                        { count: tasks.length },
-+                        {
-+                          one: part`${{ count: tasks.length }} task`,
-+                          other: part`${{ count: tasks.length }} tasks`,
-+                        },
-+                      )}`,
-+                      ...(dueToday === 0 ? [] : [gt`${{ count: dueToday }} for today`]),
-+                    ].join(" · ")}
-+              </DialogDescription>
-+            </div>
-+            <Button
-+              size="xs"
-+              variant="ghost"
-+              onClick={() => useNeedsYouSheetStore.getState().openSettings()}
-+            >
-+              <SettingsIcon aria-hidden="true" />
-+              <T>Sorting</T>
-+            </Button>
-+          </div>
++          <Button
++            size="xs"
++            variant="ghost"
++            onClick={() => useNeedsYouSheetStore.getState().openSettings()}
++          >
++            <SettingsIcon aria-hidden="true" />
++            <T>Sorting</T>
++          </Button>
++        </div>
++        <div className={cn(readerReply !== undefined && "max-sm:hidden")}>
 +          <DeskFilter projects={projects} />
-+        </DialogHeader>
-+      )}
-+
-+      {readerReply !== undefined ? (
-+        <DeskReader key={readerReply.key} reply={readerReply} />
-+      ) : (
-+        <div className="flex min-h-0 flex-1 flex-col border-border/70 sm:flex-row sm:border-t">
-+          <DeskNav entries={nav} view={view} />
++        </div>
++      </DialogHeader>
++      <div className="flex min-h-0 flex-1 flex-col border-border/70 sm:flex-row sm:border-t">
++        <DeskNav entries={nav} view={view} />
++        {readerReply !== undefined ? (
++          <DeskReader
++            key={readerReply.key}
++            reply={readerReply}
++            finished={
++              reading[readerReply.key]?.finished === true ||
++              longOnes.earlier.some(({ reply }) => reply.key === readerReply.key)
++            }
++          />
++        ) : (
 +          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
 +            <ScrollArea scrollFade className="min-h-0 flex-1" key={view}>
 +              <div className="p-4">
@@ -3302,9 +3354,17 @@ index 0000000000..b8a54b6a43
 +                {view === "tasks" ? (
 +                  <DeskTasks tasks={tasks} filtered={filtered} onDismiss={handleDismissItem} />
 +                ) : view === "updates" ? (
-+                  <DeskUpdates replies={updates} filtered={filtered} />
++                  <DeskUpdates
++                    fresh={freshUpdates}
++                    earlier={updates.earlier.filter(({ reply }) => matchesReply(reply))}
++                    filtered={filtered}
++                  />
 +                ) : view === "reading" ? (
-+                  <DeskReading replies={longOnes} filtered={filtered} />
++                  <DeskReading
++                    toRead={toRead}
++                    earlier={longOnes.earlier.filter(({ reply }) => matchesReply(reply))}
++                    filtered={filtered}
++                  />
 +                ) : view === "outputs" ? (
 +                  <DeskOutputs outputs={outputs} filtered={query.trim() !== ""} now={now} />
 +                ) : view === "done" ? (
@@ -3403,8 +3463,8 @@ index 0000000000..b8a54b6a43
 +              />
 +            ) : null}
 +          </div>
-+        </div>
-+      )}
++        )}
++      </div>
 +    </>
 +  );
 +}
@@ -8418,10 +8478,10 @@ index 0000000000..1e4070a4cd
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/backgroundReplySorter.ts b/apps/web/src/components/chat/sorted-reply/backgroundReplySorter.ts
 new file mode 100644
-index 0000000000..0c9d15eab1
+index 0000000000..92b80c0ad2
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/backgroundReplySorter.ts
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,292 @@
 +import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 +import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
@@ -8439,11 +8499,13 @@ index 0000000000..0c9d15eab1
 +import { markThreadSeen, replyKey, useDeskStore } from "./deskStore";
 +import { shouldSortReply } from "./sortedReply.logic";
 +import { useSortedReplyStore } from "./sortedReplyStore";
++import { followThreads } from "./followThreads";
 +import { startSorterMonitor } from "./sorterMonitor";
 +import { promoteThreadSorts, sortNewReply } from "./sortNewReply";
 +
 +const LOAD_TIMEOUT_MS = 15_000;
 +const MAX_SHORT_REPLY_CHARS = 700;
++const FOLLOW_DELAY_MS = 500;
 +
 +interface CompletedSnapshot {
 +  readonly completedAt: number | null;
@@ -8455,7 +8517,7 @@ index 0000000000..0c9d15eab1
 +): () => void {
 +  const watched = new Map<
 +    EnvironmentId,
-+    { unsubscribe: () => void; seen: Map<ThreadId, CompletedSnapshot> }
++    { unsubscribe: () => void; followSoon: () => void; seen: Map<ThreadId, CompletedSnapshot> }
 +  >();
 +  const pendingReads = new Map<string, () => void>();
 +
@@ -8637,7 +8699,16 @@ index 0000000000..0c9d15eab1
 +  const watchEnvironment = (environmentId: EnvironmentId) => {
 +    const seen = new Map<ThreadId, CompletedSnapshot>();
 +    let lastThreads: ReadonlyArray<OrchestrationV2ThreadShell> | null = null;
-+    const unsubscribe = registry.subscribe(
++    let followTimer: number | undefined;
++    const followSoon = () => {
++      followTimer ??= window.setTimeout(() => {
++        followTimer = undefined;
++        const { status, snapshot } = registry.get(environmentShell.stateValueAtom(environmentId));
++        if (status !== "live" || Option.isNone(snapshot)) return;
++        followThreads(environmentId, snapshot.value.threads, activeThreadKey());
++      }, FOLLOW_DELAY_MS);
++    };
++    const stopWatching = registry.subscribe(
 +      environmentShell.stateValueAtom(environmentId),
 +      (shell) => {
 +        const threads =
@@ -8647,10 +8718,15 @@ index 0000000000..0c9d15eab1
 +        if (threads === null || threads === lastThreads) return;
 +        lastThreads = threads;
 +        observeThreads(environmentId, seen, threads);
++        followSoon();
 +      },
 +      { immediate: true },
 +    );
-+    return { unsubscribe, seen };
++    const unsubscribe = () => {
++      window.clearTimeout(followTimer);
++      stopWatching();
++    };
++    return { unsubscribe, followSoon, seen };
 +  };
 +
 +  const syncEnvironments = () => {
@@ -8673,6 +8749,7 @@ index 0000000000..0c9d15eab1
 +  );
 +
 +  const unsubscribeRoute = router.subscribe("onResolved", () => {
++    for (const { followSoon } of watched.values()) followSoon();
 +    const params = (router.state.matches.at(-1)?.params ?? {}) as {
 +      environmentId?: EnvironmentId;
 +      threadId?: ThreadId;
@@ -8699,10 +8776,10 @@ index 0000000000..0c9d15eab1
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/desk.logic.test.ts b/apps/web/src/components/chat/sorted-reply/desk.logic.test.ts
 new file mode 100644
-index 0000000000..4eba6a1374
+index 0000000000..26ce63a027
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/desk.logic.test.ts
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,283 @@
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { describe, expect, it } from "vite-plus/test";
 +import {
@@ -8713,10 +8790,14 @@ index 0000000000..4eba6a1374
 +  matchesWords,
 +  nextMonday,
 +  outputsIn,
++  splitReading,
++  splitUpdates,
 +  type DeskReply,
 +  type DeskTask,
 +} from "./desk.logic";
 +import {
++  closedThread,
++  openedThread,
 +  queuedItemsMessage,
 +  reopenedItemState,
 +  threadItems,
@@ -8781,6 +8862,9 @@ index 0000000000..4eba6a1374
 +        projectKey: cwd,
 +        projectName: cwd,
 +        cwd,
++        state: "open",
++        visited: false,
++        answeredAt: null,
 +      },
 +    });
 +    const outputs = collectOutputs([
@@ -8842,6 +8926,20 @@ index 0000000000..4eba6a1374
 +    expect(statusAfter({ ticked: true })).toBe("queued");
 +  });
 +
++  it("clears untouched items when the thread closes and brings them back when it opens", () => {
++    const fresh = stored("m", "2026-12-23T11:00:00.000Z");
++    const closed = (state: ItemState) =>
++      closedThread(thread(fresh, state), "2026-12-23T12:00:00.000Z");
++    const status = (state: ThreadSortedState) => threadItems(state, null)[0]!.status;
++    expect(status(closed({}))).toBe("dismissed");
++    expect(status(closed({ reopenedAt: "2026-12-23T11:30:00.000Z" }))).toBe("dismissed");
++    expect(status(closed({ plan: { due: "2027-01-01" } }))).toBe("open");
++    expect(status(closed({ ticked: true }))).toBe("queued");
++    expect(status(openedThread(closed({ note: "later" })))).toBe("open");
++    expect(openedThread(closed({ note: "later" })).items["m:t"]).toEqual({ note: "later" });
++    expect(status(openedThread(closed({ dismissed: true })))).toBe("dismissed");
++  });
++
 +  it("drops the oldest finished replies when the texts get too large", () => {
 +    const byThread = {
 +      waiting: thread(stored("open", "2026-12-01T00:00:00.000Z", "x".repeat(60))),
@@ -8852,6 +8950,86 @@ index 0000000000..4eba6a1374
 +    expect(Object.values(kept).flatMap(({ replies }) => Object.keys(replies))).toEqual([
 +      "open",
 +      "latest",
++    ]);
++  });
++});
++
++describe("updates and reading that no longer matter", () => {
++  const reply = (
++    key: string,
++    createdAt: string,
++    thread: Partial<DeskReply["thread"]> = {},
++  ): DeskReply => ({
++    key,
++    messageId: key,
++    createdAt,
++    lead: "word ".repeat(400),
++    sorted: null,
++    thread: {
++      key: "a",
++      ref: { environmentId: EnvironmentId.make("e"), threadId: ThreadId.make("a") },
++      title: "a",
++      projectKey: "p",
++      projectName: "p",
++      cwd: undefined,
++      state: "open",
++      visited: false,
++      answeredAt: null,
++      ...thread,
++    },
++  });
++  const HOUR_AGO = "2026-12-23T11:00:00.000Z";
++  const TWO_HOURS_AGO = "2026-12-23T10:00:00.000Z";
++  const shown = ({ current, earlier }: ReturnType<typeof splitUpdates>) => [
++    current.map(({ key }) => key),
++    earlier.map(({ reply: { key }, reason }) => [key, reason]),
++  ];
++
++  it("keeps only the newest update of a thread that you have not dealt with", () => {
++    const updates = (thread: Partial<DeskReply["thread"]>, kept = {}) =>
++      shown(
++        splitUpdates(
++          [reply("new", HOUR_AGO, thread), reply("old", TWO_HOURS_AGO, thread)],
++          {},
++          kept,
++          NOW,
++        ),
++      );
++    expect(updates({})).toEqual([["new"], [["old", "replaced"]]]);
++    expect(updates({ answeredAt: "2026-12-23T10:30:00.000Z" })).toEqual([
++      ["new"],
++      [["old", "answered"]],
++    ]);
++    expect(updates({ visited: true })).toEqual([
++      [],
++      [
++        ["new", "seen"],
++        ["old", "seen"],
++      ],
++    ]);
++    expect(updates({ state: "gone" })).toEqual([[], []]);
++    expect(updates({ state: "settled" }, { old: HOUR_AGO })).toEqual([
++      ["old"],
++      [["new", "settled"]],
++    ]);
++  });
++
++  it("clears long replies of settled threads, but not one you marked as unread", () => {
++    const settled = reply("a", HOUR_AGO, { state: "settled" });
++    const place = { position: 0.4, at: HOUR_AGO };
++    expect(shown(splitReading([settled], { a: place }, NOW))).toEqual([[], [["a", "settled"]]]);
++    expect(shown(splitReading([settled], { a: { ...place, finished: false } }, NOW))).toEqual([
++      ["a"],
++      [],
++    ]);
++  });
++
++  it("clears a long reply when a newer one replaces it, unless you started it", () => {
++    const both = [reply("new", HOUR_AGO), reply("old", TWO_HOURS_AGO)];
++    expect(shown(splitReading(both, {}, NOW))).toEqual([["new"], [["old", "replaced"]]]);
++    expect(shown(splitReading(both, { old: { position: 0.4, at: HOUR_AGO } }, NOW))).toEqual([
++      ["new", "old"],
++      [],
 +    ]);
 +  });
 +});
@@ -8887,10 +9065,10 @@ index 0000000000..4eba6a1374
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/desk.logic.ts b/apps/web/src/components/chat/sorted-reply/desk.logic.ts
 new file mode 100644
-index 0000000000..8cb91f43c1
+index 0000000000..5dff7013e1
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/desk.logic.ts
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,365 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import type { OwnTask, ReadingPlace } from "./deskStore";
 +import { PR_URL, plainText, type SortedReply } from "./sortedReply.logic";
@@ -8910,6 +9088,9 @@ index 0000000000..8cb91f43c1
 +  readonly projectKey: string;
 +  readonly projectName: string | null;
 +  readonly cwd: string | undefined;
++  readonly state: "open" | "settled" | "gone";
++  readonly visited: boolean;
++  readonly answeredAt: string | null;
 +}
 +
 +export interface DeskReply {
@@ -8919,6 +9100,13 @@ index 0000000000..8cb91f43c1
 +  readonly createdAt: string;
 +  readonly lead: string;
 +  readonly sorted: SortedReply | null;
++}
++
++export type EarlierReason = "seen" | "settled" | "answered" | "replaced";
++
++export interface EarlierReply {
++  readonly reply: DeskReply;
++  readonly reason: EarlierReason;
 +}
 +
 +export type OutputKind = "pr" | "file" | "link";
@@ -8957,7 +9145,7 @@ index 0000000000..8cb91f43c1
 +  readonly key: string;
 +  readonly at: string;
 +  readonly title: string;
-+  readonly outcome: "answered" | "done" | "dismissed" | "left" | "settled";
++  readonly outcome: "answered" | "done" | "dismissed" | "left" | "closed" | "settled";
 +  readonly detail: string;
 +  readonly quote: string;
 +  readonly origin:
@@ -9125,19 +9313,72 @@ index 0000000000..8cb91f43c1
 +  return text.match(/\S+/g)?.length ?? 0;
 +}
 +
-+export function longReplies(
-+  replies: ReadonlyArray<DeskReply>,
++function splitReplies(
++  newestFirst: ReadonlyArray<DeskReply>,
++  reasonFor: (reply: DeskReply, replaced: boolean) => EarlierReason | null,
++): { readonly current: ReadonlyArray<DeskReply>; readonly earlier: ReadonlyArray<EarlierReply> } {
++  const current: Array<DeskReply> = [];
++  const earlier: Array<EarlierReply> = [];
++  const threads = new Set<string>();
++  for (const reply of newestFirst) {
++    const reason = reasonFor(reply, threads.has(reply.thread.key));
++    threads.add(reply.thread.key);
++    if (reason === null) current.push(reply);
++    else earlier.push({ reply, reason });
++  }
++  return { current, earlier };
++}
++
++export function splitUpdates(
++  newestFirst: ReadonlyArray<DeskReply>,
++  seen: Readonly<Record<string, string>>,
++  keptNew: Readonly<Record<string, string>>,
++  now: number,
++) {
++  const isKept = ({ key }: DeskReply) =>
++    keptNew[key] !== undefined && isRecent(keptNew[key], UPDATE_DAYS, now);
++  return splitReplies(
++    newestFirst.filter(
++      (reply) =>
++        reply.thread.state !== "gone" &&
++        (isKept(reply) || isRecent(reply.createdAt, UPDATE_DAYS, now)),
++    ),
++    (reply, replaced) => {
++      const { state, visited, answeredAt } = reply.thread;
++      if (isKept(reply)) return null;
++      if (seen[reply.key] !== undefined) return "seen";
++      if (state === "settled") return "settled";
++      if (answeredAt !== null && Date.parse(answeredAt) > Date.parse(reply.createdAt)) {
++        return "answered";
++      }
++      if (visited) return "seen";
++      return replaced ? "replaced" : null;
++    },
++  );
++}
++
++export function splitReading(
++  newestFirst: ReadonlyArray<DeskReply>,
 +  places: Readonly<Record<string, ReadingPlace>>,
 +  now: number,
-+): ReadonlyArray<DeskReply> {
-+  return replies.filter((reply) => {
-+    const place = places[reply.key];
-+    const started = place !== undefined && !place.finished && place.position > 0;
-+    return (
-+      (started || isRecent(reply.createdAt, READING_DAYS, now)) &&
-+      wordCount(replyMarkdown(reply)) >= MIN_READING_WORDS
-+    );
-+  });
++) {
++  const isStarted = ({ key }: DeskReply) =>
++    places[key] !== undefined && !places[key].finished && places[key].position > 0;
++  const isKept = ({ key }: DeskReply) => places[key]?.finished === false;
++  return splitReplies(
++    newestFirst.filter(
++      (reply) =>
++        reply.thread.state !== "gone" &&
++        (isStarted(reply) || isKept(reply) || isRecent(reply.createdAt, READING_DAYS, now)) &&
++        wordCount(replyMarkdown(reply)) >= MIN_READING_WORDS,
++    ),
++    (reply, replaced) => {
++      if (isKept(reply)) return null;
++      if (places[reply.key]?.finished) return "seen";
++      if (reply.thread.state === "settled") return "settled";
++      return replaced && !isStarted(reply) ? "replaced" : null;
++    },
++  );
 +}
 +
 +export function doneEntry(thread: DeskThread, entry: ThreadItem): DoneEntry | null {
@@ -9157,7 +9398,9 @@ index 0000000000..8cb91f43c1
 +          ? "settled"
 +          : state.leftAlone
 +            ? "left"
-+            : "dismissed",
++            : state.leftWithThread
++              ? "closed"
++              : "dismissed",
 +    detail:
 +      status === "sent"
 +        ? item.kind === "question"
@@ -9193,16 +9436,16 @@ index 0000000000..8cb91f43c1
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/deskEntries.ts b/apps/web/src/components/chat/sorted-reply/deskEntries.ts
 new file mode 100644
-index 0000000000..f5a9e26216
+index 0000000000..1f327ae33b
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/deskEntries.ts
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,170 @@
 +import {
 +  parseScopedThreadKey,
 +  scopeProjectRef,
 +  scopedThreadKey,
 +} from "@t3tools/client-runtime/environment";
-+import { readProject, readThreadShell } from "~/state/entities";
++import { readProject } from "~/state/entities";
 +import {
 +  doneEntry,
 +  type DeskReply,
@@ -9210,25 +9453,36 @@ index 0000000000..f5a9e26216
 +  type DeskThread,
 +  type DoneEntry,
 +} from "./desk.logic";
-+import { replyKey, type OwnTask, type ShortReply } from "./deskStore";
++import type { DeskShells } from "./deskShells";
++import { replyKey, useDeskStore, type OwnTask, type ShortReply } from "./deskStore";
 +import { threadItems, type ThreadItem, type ThreadSortedState } from "./sortedReplyItems.logic";
 +
-+export function deskThread(key: string, untitled: string): DeskThread | null {
++function deskThread(key: string, shells: DeskShells, untitled: string): DeskThread | null {
 +  const ref = parseScopedThreadKey(key);
 +  if (ref === null) return null;
-+  const shell = readThreadShell(ref);
-+  if (shell?.archivedAt != null) return null;
++  const shell = shells.threads.get(key);
++  const known = shell ?? useDeskStore.getState().knownThreads[key];
 +  const project =
-+    shell?.projectId === undefined
-+      ? null
-+      : readProject(scopeProjectRef(ref.environmentId, shell.projectId));
++    known === undefined ? null : readProject(scopeProjectRef(ref.environmentId, known.projectId));
 +  return {
 +    key: scopedThreadKey(ref),
 +    ref,
-+    title: shell?.title?.trim() || untitled,
-+    projectKey: shell?.projectId === undefined ? "" : `${ref.environmentId}:${shell.projectId}`,
++    title: known?.title.trim() || untitled,
++    projectKey: known === undefined ? "" : `${ref.environmentId}:${known.projectId}`,
 +    projectName: project?.title ?? null,
-+    cwd: shell?.worktreePath ?? project?.workspaceRoot,
++    cwd: known?.worktreePath ?? project?.workspaceRoot,
++    state:
++      shell === undefined
++        ? shells.live.has(ref.environmentId)
++          ? "gone"
++          : "open"
++        : shell.archived
++          ? "gone"
++          : shell.settled
++            ? "settled"
++            : "open",
++    visited: shell?.visited ?? false,
++    answeredAt: shell?.answeredAt ?? null,
 +  };
 +}
 +
@@ -9239,10 +9493,11 @@ index 0000000000..f5a9e26216
 +
 +export function deskItems(
 +  byThread: Readonly<Record<string, ThreadSortedState>>,
++  shells: DeskShells,
 +  untitled: string,
 +): ReadonlyArray<DeskThreadItems> {
 +  return Object.entries(byThread).flatMap(([key, state]) => {
-+    const thread = deskThread(key, untitled);
++    const thread = deskThread(key, shells, untitled);
 +    if (thread === null) return [];
 +    const latest = Object.values(state.replies).reduce<{
 +      readonly messageId: string;
@@ -9297,13 +9552,14 @@ index 0000000000..f5a9e26216
 +export function deskReplies(
 +  byThread: Readonly<Record<string, ThreadSortedState>>,
 +  shortReplies: Readonly<Record<string, ShortReply>>,
++  shells: DeskShells,
 +  untitled: string,
 +): ReadonlyArray<DeskReply> {
 +  const threads = new Map<string, DeskThread | null>();
 +  const threadFor = (key: string) => {
 +    const known = threads.get(key);
 +    if (known !== undefined) return known;
-+    const thread = deskThread(key, untitled);
++    const thread = deskThread(key, shells, untitled);
 +    threads.set(key, thread);
 +    return thread;
 +  };
@@ -9354,14 +9610,75 @@ index 0000000000..f5a9e26216
 +    ),
 +  ];
 +}
+diff --git a/apps/web/src/components/chat/sorted-reply/deskShells.ts b/apps/web/src/components/chat/sorted-reply/deskShells.ts
+new file mode 100644
+index 0000000000..ceb46f9384
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/deskShells.ts
+@@ -0,0 +1,55 @@
++import { useAtomValue } from "@effect/atom-react";
++import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
++import type { EnvironmentId } from "@t3tools/contracts";
++import { Atom } from "effect/reactivity";
++import { liveShellEnvironmentIdsAtom } from "~/state/shell";
++import { environmentThreadShells } from "~/state/threads";
++import type { KnownThread } from "./deskStore";
++
++export interface DeskShell extends KnownThread {
++  readonly archived: boolean;
++  readonly settled: boolean;
++  readonly visited: boolean;
++  readonly answeredAt: string | null;
++}
++
++export interface DeskShells {
++  readonly threads: ReadonlyMap<string, DeskShell>;
++  readonly live: ReadonlySet<EnvironmentId>;
++}
++
++let signature = "";
++let previous: DeskShells = { threads: new Map(), live: new Set() };
++
++const deskShellsAtom = Atom.make((get): DeskShells => {
++  const live = get(liveShellEnvironmentIdsAtom);
++  const threads = get(environmentThreadShells.threadShellsAtom).map((thread) => {
++    const { completedAt = null } = thread.latestRun ?? {};
++    const shell: DeskShell = {
++      title: thread.title,
++      projectId: thread.projectId,
++      worktreePath: thread.worktreePath,
++      archived: thread.archivedAt !== null,
++      settled: thread.settledOverride === "settled",
++      visited:
++        completedAt !== null &&
++        thread.lastVisitedAt != null &&
++        Date.parse(thread.lastVisitedAt) >= Date.parse(completedAt),
++      answeredAt:
++        thread.latestUserAuthoredMessageAt === undefined
++          ? thread.latestUserMessageAt
++          : thread.latestUserAuthoredMessageAt,
++    };
++    return [scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)), shell] as const;
++  });
++  const next = JSON.stringify([threads, [...live]]);
++  if (next !== signature) {
++    signature = next;
++    previous = { threads: new Map(threads), live };
++  }
++  return previous;
++}).pipe(Atom.withLabel("web-sorted-reply-desk-shells"));
++
++export function useDeskShells(): DeskShells {
++  return useAtomValue(deskShellsAtom);
++}
 diff --git a/apps/web/src/components/chat/sorted-reply/deskStore.ts b/apps/web/src/components/chat/sorted-reply/deskStore.ts
 new file mode 100644
-index 0000000000..d0ff9b704d
+index 0000000000..2d743fd168
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/deskStore.ts
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,190 @@
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-+import type { ScopedThreadRef } from "@t3tools/contracts";
++import type { ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 +import { create } from "zustand";
 +import { createJSONStorage, persist } from "zustand/middleware";
 +import { resolveStorage } from "~/lib/storage";
@@ -9387,6 +9704,12 @@ index 0000000000..d0ff9b704d
 +  readonly text: string;
 +}
 +
++export interface KnownThread {
++  readonly title: string;
++  readonly projectId: ProjectId;
++  readonly worktreePath: string | null;
++}
++
 +export interface ReadingPlace {
 +  readonly position: number;
 +  readonly at: string;
@@ -9399,9 +9722,11 @@ index 0000000000..d0ff9b704d
 +  readonly ownTasks: ReadonlyArray<OwnTask>;
 +  readonly shortReplies: Readonly<Record<string, ShortReply>>;
 +  readonly seen: Readonly<Record<string, string>>;
++  readonly keptNew: Readonly<Record<string, string>>;
 +  readonly reading: Readonly<Record<string, ReadingPlace>>;
 +  readonly textSize: ReaderTextSize;
 +  readonly leftAlone: number;
++  readonly knownThreads: Readonly<Record<string, KnownThread>>;
 +  readonly addTask: (title: string, plan?: TaskPlan) => void;
 +  readonly changeTask: (id: string, change: Partial<Omit<OwnTask, "id" | "createdAt">>) => void;
 +  readonly reopenTask: (id: string) => void;
@@ -9412,7 +9737,8 @@ index 0000000000..d0ff9b704d
 +  readonly savePlace: (key: string, place: Omit<ReadingPlace, "at">) => void;
 +  readonly setTextSize: (size: ReaderTextSize) => void;
 +  readonly noteLeftAlone: (count: number) => void;
-+  readonly forgetOld: (now: number) => void;
++  readonly rememberThreads: (threads: Readonly<Record<string, KnownThread>>) => void;
++  readonly forgetOld: (now: number, sortedThreadKeys: ReadonlyArray<string>) => void;
 +}
 +
 +export function replyKey(threadKey: string, messageId: string): string {
@@ -9425,9 +9751,11 @@ index 0000000000..d0ff9b704d
 +      ownTasks: [],
 +      shortReplies: {},
 +      seen: {},
++      keptNew: {},
 +      reading: {},
 +      textSize: "medium",
 +      leftAlone: 0,
++      knownThreads: {},
 +      addTask: (title, plan) =>
 +        set((state) => ({
 +          ownTasks: [
@@ -9468,13 +9796,15 @@ index 0000000000..d0ff9b704d
 +        }),
 +      markSeen: (keys, seen) =>
 +        set((state) => {
-+          const next = { ...state.seen };
++          const nextSeen = { ...state.seen };
++          const keptNew = { ...state.keptNew };
++          const [to, from] = seen ? [nextSeen, keptNew] : [keptNew, nextSeen];
 +          const at = new Date().toISOString();
 +          for (const key of keys) {
-+            if (seen) next[key] = at;
-+            else delete next[key];
++            to[key] = at;
++            delete from[key];
 +          }
-+          return { seen: next };
++          return { seen: nextSeen, keptNew };
 +        }),
 +      savePlace: (key, place) =>
 +        set((state) => ({
@@ -9482,15 +9812,35 @@ index 0000000000..d0ff9b704d
 +        })),
 +      setTextSize: (textSize) => set({ textSize }),
 +      noteLeftAlone: (leftAlone) => set({ leftAlone }),
-+      forgetOld: (now) =>
++      rememberThreads: (threads) =>
++        set((state) => {
++          const changed = Object.entries(threads).filter(([key, { title, worktreePath }]) => {
++            const known = state.knownThreads[key];
++            return known?.title !== title || known.worktreePath !== worktreePath;
++          });
++          return changed.length === 0
++            ? state
++            : { knownThreads: { ...state.knownThreads, ...Object.fromEntries(changed) } };
++        }),
++      forgetOld: (now, sortedThreadKeys) =>
 +        set((state) => {
 +          const recent = (at: string) => now - Date.parse(at) < KEEP_DAYS * DAY_MS;
++          const listed = new Set([
++            ...sortedThreadKeys,
++            ...Object.values(state.shortReplies).map(({ threadKey }) => threadKey),
++          ]);
 +          return {
++            knownThreads: Object.fromEntries(
++              Object.entries(state.knownThreads).filter(([key]) => listed.has(key)),
++            ),
 +            ownTasks: state.ownTasks.filter(({ doneAt }) => doneAt === undefined || recent(doneAt)),
 +            shortReplies: Object.fromEntries(
 +              Object.entries(state.shortReplies).filter(([, reply]) => recent(reply.createdAt)),
 +            ),
 +            seen: Object.fromEntries(Object.entries(state.seen).filter(([, at]) => recent(at))),
++            keptNew: Object.fromEntries(
++              Object.entries(state.keptNew).filter(([, at]) => recent(at)),
++            ),
 +            reading: Object.fromEntries(
 +              Object.entries(state.reading).filter(([, place]) => recent(place.at)),
 +            ),
@@ -9517,9 +9867,52 @@ index 0000000000..d0ff9b704d
 +  ].filter((key) => seen[key] === undefined);
 +  if (keys.length > 0) markSeen(keys, true);
 +}
+diff --git a/apps/web/src/components/chat/sorted-reply/followThreads.ts b/apps/web/src/components/chat/sorted-reply/followThreads.ts
+new file mode 100644
+index 0000000000..3318b04856
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/followThreads.ts
+@@ -0,0 +1,37 @@
++import {
++  parseScopedThreadKey,
++  scopeThreadRef,
++  scopedThreadKey,
++} from "@t3tools/client-runtime/environment";
++import type { EnvironmentId, OrchestrationV2ThreadShell } from "@t3tools/contracts";
++import { useDeskStore, type KnownThread } from "./deskStore";
++import { useSortedReplyStore } from "./sortedReplyStore";
++
++export function followThreads(
++  environmentId: EnvironmentId,
++  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
++  activeThreadKey: string | null,
++) {
++  const desk = useDeskStore.getState();
++  const sorted = useSortedReplyStore.getState();
++  const byKey = new Map(
++    threads.map((thread) => [scopedThreadKey(scopeThreadRef(environmentId, thread.id)), thread]),
++  );
++  const known: Record<string, KnownThread> = {};
++  const closedByKey = new Map<string, boolean>();
++  const listed = new Set([
++    ...Object.keys(sorted.byThread),
++    ...Object.values(desk.shortReplies).map(({ threadKey }) => threadKey),
++  ]);
++  for (const key of listed) {
++    if (parseScopedThreadKey(key)?.environmentId !== environmentId) continue;
++    const thread = byKey.get(key);
++    if (thread !== undefined) {
++      const { title, projectId, worktreePath } = thread;
++      known[key] = { title, projectId, worktreePath };
++      closedByKey.set(key, thread.archivedAt !== null || thread.settledOverride === "settled");
++    } else if (key !== activeThreadKey) closedByKey.set(key, true);
++  }
++  desk.rememberThreads(known);
++  sorted.followThreads(closedByKey);
++}
 diff --git a/apps/web/src/components/chat/sorted-reply/needsYouStore.ts b/apps/web/src/components/chat/sorted-reply/needsYouStore.ts
 new file mode 100644
-index 0000000000..692f6e106b
+index 0000000000..c8d80f171a
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/needsYouStore.ts
 @@ -0,0 +1,44 @@
@@ -9560,8 +9953,8 @@ index 0000000000..692f6e106b
 +  setOpen: (open) => set(open ? { open } : CLOSED),
 +  show: (view) => set({ view, readerKey: null }),
 +  openReader: (readerKey) => set({ readerKey }),
-+  search: (query) => set({ query }),
-+  showProject: (projectKey) => set({ projectKey }),
++  search: (query) => set({ query, readerKey: null }),
++  showProject: (projectKey) => set({ projectKey, readerKey: null }),
 +  openSettings: () =>
 +    set((state) => ({ open: true, settings: true, openedForSettings: !state.open })),
 +  leaveSettings: () => set((state) => (state.openedForSettings ? CLOSED : { settings: false })),
@@ -10912,10 +11305,10 @@ index 0000000000..e3aa784f84
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReplyItems.logic.ts b/apps/web/src/components/chat/sorted-reply/sortedReplyItems.logic.ts
 new file mode 100644
-index 0000000000..e57610856b
+index 0000000000..8ded037e3f
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortedReplyItems.logic.ts
-@@ -0,0 +1,393 @@
+@@ -0,0 +1,425 @@
 +import * as DateTime from "effect/DateTime";
 +import {
 +  plainText,
@@ -10953,6 +11346,7 @@ index 0000000000..e57610856b
 +  readonly plan?: TaskPlan;
 +  readonly closedAt?: string;
 +  readonly leftAlone?: boolean;
++  readonly leftWithThread?: boolean;
 +  readonly reopenedAt?: string;
 +  readonly earlierAnswer?: string;
 +}
@@ -10966,6 +11360,7 @@ index 0000000000..e57610856b
 +export interface ThreadSortedState {
 +  readonly replies: Readonly<Record<string, StoredReply>>;
 +  readonly items: Readonly<Record<string, ItemState>>;
++  readonly closedAt?: string;
 +}
 +
 +export type ItemStatus = "open" | "queued" | "sent" | "dismissed" | "settled" | "asked-again";
@@ -11227,44 +11622,74 @@ index 0000000000..e57610856b
 +const DAY_MS = 86_400_000;
 +export const STALE_ITEM_DAYS = 14;
 +
-+function mayLeave(entry: ThreadItem, now: number): boolean {
++function isUntouched({ status, state }: ThreadItem): boolean {
++  return status === "open" && !hasPlan(state.plan) && (state.customDraft?.trim() ?? "") === "";
++}
++
++function isStale(entry: ThreadItem, now: number): boolean {
 +  return (
-+    entry.status === "open" &&
++    isUntouched(entry) &&
 +    entry.state.reopenedAt === undefined &&
-+    !hasPlan(entry.state.plan) &&
-+    (entry.state.customDraft?.trim() ?? "") === "" &&
 +    now - Date.parse(entry.repliedAt) > STALE_ITEM_DAYS * DAY_MS
 +  );
++}
++
++function withItemsLeft(
++  thread: ThreadSortedState,
++  leaving: ReadonlyArray<ThreadItem>,
++  mark: Pick<ItemState, "leftAlone" | "leftWithThread">,
++  closedAt: string,
++): ThreadSortedState {
++  return {
++    ...thread,
++    items: {
++      ...thread.items,
++      ...Object.fromEntries(
++        leaving.map((entry) => [
++          entry.key,
++          { ...openItemState(entry.state), ...mark, dismissed: true, closedAt },
++        ]),
++      ),
++    },
++  };
++}
++
++export function closedThread(
++  thread: ThreadSortedState,
++  closedAt: string,
++  onlyMessageId?: string,
++): ThreadSortedState {
++  const leaving = threadItems(thread, null).filter(
++    (entry) =>
++      isUntouched(entry) && (onlyMessageId === undefined || entry.messageId === onlyMessageId),
++  );
++  return { ...withItemsLeft(thread, leaving, { leftWithThread: true }, closedAt), closedAt };
++}
++
++export function openedThread({ replies, items }: ThreadSortedState): ThreadSortedState {
++  return {
++    replies,
++    items: Object.fromEntries(
++      Object.entries(items).map(([key, item]) => [
++        key,
++        item.leftWithThread ? openItemState(item) : item,
++      ]),
++    ),
++  };
 +}
 +
 +export function withoutStaleItems(
 +  byThread: Readonly<Record<string, ThreadSortedState>>,
 +  now: number,
-+  skip: (threadKey: string) => boolean = () => false,
 +): { readonly byThread: Readonly<Record<string, ThreadSortedState>>; readonly left: number } {
 +  const closedAt = new Date(now).toISOString();
 +  let left = 0;
 +  const next = Object.fromEntries(
 +    Object.entries(byThread).map(([key, thread]) => {
-+      if (skip(key)) return [key, thread];
-+      const leaving = threadItems(thread, null).filter((entry) => mayLeave(entry, now));
++      const leaving = threadItems(thread, null).filter((entry) => isStale(entry, now));
 +      if (leaving.length === 0) return [key, thread];
 +      left += leaving.length;
-+      return [
-+        key,
-+        {
-+          ...thread,
-+          items: {
-+            ...thread.items,
-+            ...Object.fromEntries(
-+              leaving.map((entry) => [
-+                entry.key,
-+                { ...openItemState(entry.state), dismissed: true, leftAlone: true, closedAt },
-+              ]),
-+            ),
-+          },
-+        },
-+      ];
++      return [key, withItemsLeft(thread, leaving, { leftAlone: true }, closedAt)];
 +    }),
 +  );
 +  return left === 0 ? { byThread, left } : { byThread: next, left };
@@ -11469,18 +11894,20 @@ index 0000000000..2330bba969
 +);
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReplyStore.ts b/apps/web/src/components/chat/sorted-reply/sortedReplyStore.ts
 new file mode 100644
-index 0000000000..c4b9385202
+index 0000000000..6e4dbaae7d
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortedReplyStore.ts
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,332 @@
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { create } from "zustand";
 +import { createJSONStorage, persist } from "zustand/middleware";
 +import { resolveStorage } from "~/lib/storage";
 +import {
++  closedThread,
 +  EMPTY_THREAD,
 +  itemKey,
++  openedThread,
 +  openItemState,
 +  reopenedItemState,
 +  resolveItemKey,
@@ -11519,7 +11946,8 @@ index 0000000000..c4b9385202
 +  readonly setPlan: (ref: ScopedThreadRef, key: string, plan: TaskPlan) => void;
 +  readonly dismiss: (ref: ScopedThreadRef, key: string) => void;
 +  readonly reopen: (ref: ScopedThreadRef, key: string) => void;
-+  readonly leaveStaleItems: (now: number, skip: (threadKey: string) => boolean) => number;
++  readonly leaveStaleItems: (now: number) => number;
++  readonly followThreads: (closedByKey: ReadonlyMap<string, boolean>) => void;
 +  readonly settle: (ref: ScopedThreadRef, key: string, quote: string) => void;
 +  readonly askedAgain: (ref: ScopedThreadRef, olderKey: string, newerKey: string) => void;
 +  readonly markSent: (ref: ScopedThreadRef, keys: ReadonlyArray<string>, sentAt: string) => void;
@@ -11582,10 +12010,15 @@ index 0000000000..c4b9385202
 +      sendingByThread: {},
 +      saveReply: (ref, reply) =>
 +        set((state) => {
-+          const { byThread } = withThread(state, ref, (thread) => ({
-+            ...thread,
-+            replies: { ...thread.replies, [reply.messageId]: reply },
-+          }));
++          const { byThread } = withThread(state, ref, (thread) => {
++            const saved = {
++              ...thread,
++              replies: { ...thread.replies, [reply.messageId]: reply },
++            };
++            return thread.closedAt === undefined
++              ? saved
++              : closedThread(saved, thread.closedAt, reply.messageId);
++          });
 +          return { byThread: withinStorage(byThread, reply.messageId) };
 +        }),
 +      replaceReply: (ref, reply) =>
@@ -11658,7 +12091,7 @@ index 0000000000..c4b9385202
 +          return {
 +            byThread: {
 +              ...state.byThread,
-+              [key]: { replies: nextReplies, items: nextItems },
++              [key]: { ...thread, replies: nextReplies, items: nextItems },
 +            },
 +          };
 +        }),
@@ -11709,11 +12142,25 @@ index 0000000000..c4b9385202
 +            return { ...thread, items: { ...thread.items, [target]: reopened } };
 +          }),
 +        ),
-+      leaveStaleItems: (now, skip) => {
-+        const { byThread, left } = withoutStaleItems(get().byThread, now, skip);
++      leaveStaleItems: (now) => {
++        const { byThread, left } = withoutStaleItems(get().byThread, now);
 +        if (left > 0) set({ byThread });
 +        return left;
 +      },
++      followThreads: (closedByKey) =>
++        set((state) => {
++          const changed = Object.entries(state.byThread).flatMap(([key, thread]) => {
++            const closed = closedByKey.get(key);
++            if (closed === undefined || closed === (thread.closedAt !== undefined)) return [];
++            const next = closed
++              ? closedThread(thread, new Date().toISOString())
++              : openedThread(thread);
++            return [[key, next] as const];
++          });
++          return changed.length === 0
++            ? state
++            : { byThread: { ...state.byThread, ...Object.fromEntries(changed) } };
++        }),
 +      settle: (ref, key, settledQuote) =>
 +        set((state) =>
 +          withItem(state, ref, key, (item) => ({
@@ -12809,12 +13256,10 @@ index 0000000000..f535b8414e
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sorterMonitor.ts b/apps/web/src/components/chat/sorted-reply/sorterMonitor.ts
 new file mode 100644
-index 0000000000..e0c06ec1d0
+index 0000000000..796c1dfc65
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sorterMonitor.ts
-@@ -0,0 +1,100 @@
-+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
-+import { readThreadShell } from "~/state/entities";
+@@ -0,0 +1,95 @@
 +import { useDeskStore } from "./deskStore";
 +import { hasSortedBefore, useSortedReplyStore } from "./sortedReplyStore";
 +import { resolveActiveSorterProfile, useSortedReplySettingsStore } from "./sortedReplySettings";
@@ -12874,11 +13319,8 @@ index 0000000000..e0c06ec1d0
 +function tidyDesk() {
 +  const now = Date.now();
 +  const desk = useDeskStore.getState();
-+  desk.forgetOld(now);
-+  const left = useSortedReplyStore.getState().leaveStaleItems(now, (key) => {
-+    const ref = parseScopedThreadKey(key);
-+    return ref !== null && readThreadShell(ref)?.archivedAt != null;
-+  });
++  desk.forgetOld(now, Object.keys(useSortedReplyStore.getState().byThread));
++  const left = useSortedReplyStore.getState().leaveStaleItems(now);
 +  if (left > 0) desk.noteLeftAlone(desk.leftAlone + left);
 +}
 +
