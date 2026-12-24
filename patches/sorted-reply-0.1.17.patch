@@ -1111,10 +1111,10 @@ index 0000000000..a2e0065a26
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/DeskTasks.tsx b/apps/web/src/components/chat/sorted-reply/DeskTasks.tsx
 new file mode 100644
-index 0000000000..45793bca4a
+index 0000000000..02d8f99dff
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/DeskTasks.tsx
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,333 @@
 +import { T, useGT } from "gt-react";
 +import {
 +  ArrowUpRightIcon,
@@ -1144,6 +1144,7 @@ index 0000000000..45793bca4a
 +import { ItemSource } from "./ItemBackground";
 +import { ItemCommands } from "./ItemCommands";
 +import { InlineRichText } from "./InlineRichText";
++import { MightNeedYouBadge } from "./MightNeedYouBadge";
 +import { groupTasks, type DeskTask } from "./desk.logic";
 +import { useDeskStore, type OwnTask } from "./deskStore";
 +import { plainText } from "./replyText.logic";
@@ -1251,6 +1252,7 @@ index 0000000000..45793bca4a
 +                <T>Your own task</T>
 +              </span>
 +            )}
++            <MightNeedYouBadge unsure={todo?.unsure} />
 +            {steps.length === 0 ? null : (
 +              <Badge variant="outline" size="sm">
 +                {gt`${{ done: steps.filter(({ done }) => done).length }} of ${{ total: steps.length }} steps`}
@@ -1965,6 +1967,27 @@ index 0000000000..206a847822
 +    </section>
 +  );
 +}
+diff --git a/apps/web/src/components/chat/sorted-reply/MightNeedYouBadge.tsx b/apps/web/src/components/chat/sorted-reply/MightNeedYouBadge.tsx
+new file mode 100644
+index 0000000000..e97943ce64
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/MightNeedYouBadge.tsx
+@@ -0,0 +1,15 @@
++import { T } from "gt-react";
++import { Badge } from "../../ui/badge";
++import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
++
++export function MightNeedYouBadge({ unsure }: { readonly unsure: boolean | undefined }) {
++  if (unsure !== true) return null;
++  return (
++    <SharedTooltipTrigger
++      render={<Badge variant="warning" size="sm" data-might-need-you="true" tabIndex={0} />}
++      label={<T>This may be a request, so it is shown in the agent's own words.</T>}
++    >
++      <T>Might need you</T>
++    </SharedTooltipTrigger>
++  );
++}
 diff --git a/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.browser.test.tsx b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.browser.test.tsx
 new file mode 100644
 index 0000000000..fcc574a1d1
@@ -2202,10 +2225,10 @@ index 0000000000..fcc574a1d1
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx
 new file mode 100644
-index 0000000000..9ddb03e68f
+index 0000000000..5a8492d73a
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx
-@@ -0,0 +1,1561 @@
+@@ -0,0 +1,1564 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { part, plural, T, useGT } from "gt-react";
 +import {
@@ -2274,6 +2297,7 @@ index 0000000000..9ddb03e68f
 +import { deskDone, deskItems, deskReplies, deskTasks, type DeskThreadItems } from "./deskEntries";
 +import { useDeskShells } from "./deskShells";
 +import { useDeskStore } from "./deskStore";
++import { MightNeedYouBadge } from "./MightNeedYouBadge";
 +import { useNeedsYouSheetStore, type DeskView } from "./needsYouStore";
 +import { toggledAnswers } from "./replyChoices.logic";
 +import { plainText } from "./replyText.logic";
@@ -2612,6 +2636,7 @@ index 0000000000..9ddb03e68f
 +            >
 +              <InlineRichText text={question.question} />
 +            </p>
++            <MightNeedYouBadge unsure={question.unsure} />
 +            {isQueued ? (
 +              <Badge variant="success" size="sm">
 +                <T>Ready</T>
@@ -2871,6 +2896,7 @@ index 0000000000..9ddb03e68f
 +                <InlineRichText text={todo.detail} copyableCode />
 +              </span>
 +            ) : null}
++            <MightNeedYouBadge unsure={todo.unsure} />
 +          </div>
 +        </div>
 +        <div className="ms-auto flex shrink-0 items-center gap-1">
@@ -5309,10 +5335,10 @@ index 0000000000..be59c6a7d8
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/SortedReplyView.browser.test.tsx b/apps/web/src/components/chat/sorted-reply/SortedReplyView.browser.test.tsx
 new file mode 100644
-index 0000000000..ab98bcd83c
+index 0000000000..1b3b6a1cfa
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SortedReplyView.browser.test.tsx
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,449 @@
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
 +import { userEvent } from "vite-plus/test/browser";
@@ -5730,12 +5756,44 @@ index 0000000000..ab98bcd83c
 +  await expect.element(screen.getByText("Staging, Canary, Preview")).toBeVisible();
 +  await expect.element(screen.getByRole("button", { name: /Yes/ })).toBeVisible();
 +});
++
++it("labels a possible request and leaves unplaced text open", async () => {
++  resetStore();
++  const base = makeReply("m1");
++  const reply: StoredReply = {
++    ...base,
++    sorted: {
++      ...base.sorted,
++      todos: base.sorted.todos.map((todo) => ({ ...todo, unsure: true })),
++      sections: base.sorted.sections.map((section, index) =>
++        index === 0 ? { ...section, unplaced: true } : section,
++      ),
++    },
++  };
++  useSortedReplyStore.getState().saveReply(threadRef, reply);
++
++  await using screen = await render(
++    <SortedReplyView
++      messageId={reply.messageId}
++      threadRef={threadRef}
++      reply={reply}
++      latestMessageId={reply.messageId}
++      renderMarkdown={renderMarkdown}
++    />,
++  );
++
++  expect(screen.getByText("Might need you").elements()).toHaveLength(1);
++  await expect.element(screen.getByText("Null dates no longer throw.")).toBeVisible();
++  await expect.element(screen.getByText(/bun test/)).not.toBeInTheDocument();
++  await userEvent.click(screen.getByRole("button", { name: /What changed/ }));
++  await expect.element(screen.getByText("Null dates no longer throw.")).not.toBeInTheDocument();
++});
 diff --git a/apps/web/src/components/chat/sorted-reply/SortedReplyView.tsx b/apps/web/src/components/chat/sorted-reply/SortedReplyView.tsx
 new file mode 100644
-index 0000000000..7fa5fa3220
+index 0000000000..e1b8954a00
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SortedReplyView.tsx
-@@ -0,0 +1,1730 @@
+@@ -0,0 +1,1734 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { part, plural, T, useGT } from "gt-react";
 +import {
@@ -5781,6 +5839,7 @@ index 0000000000..7fa5fa3220
 +import { InlineRichText } from "./InlineRichText";
 +import { ItemSource, QuestionBackground } from "./ItemBackground";
 +import { ItemCommands, LeftOverCommands } from "./ItemCommands";
++import { MightNeedYouBadge } from "./MightNeedYouBadge";
 +import { ReplyStatusLine } from "./ReplyStatusLine";
 +import { toggledAnswers } from "./replyChoices.logic";
 +import { plainText } from "./replyText.logic";
@@ -6292,6 +6351,7 @@ index 0000000000..7fa5fa3220
 +          >
 +            <InlineRichText text={question.question} />
 +          </span>
++          <MightNeedYouBadge unsure={question.unsure} />
 +          {answerSummary ? (
 +            <Badge variant="secondary" size="default">
 +              <span className="max-w-full truncate sm:max-w-64" dir={textDirection(answerSummary)}>
@@ -6336,6 +6396,7 @@ index 0000000000..7fa5fa3220
 +          >
 +            <InlineRichText text={question.question} />
 +          </p>
++          <MightNeedYouBadge unsure={question.unsure} />
 +        </div>
 +        <div className="flex shrink-0 flex-wrap items-center gap-1 pointer-coarse:gap-2.5">
 +          {askedAgain ? (
@@ -6770,6 +6831,7 @@ index 0000000000..7fa5fa3220
 +                <InlineRichText text={todo.detail} copyableCode />
 +              </span>
 +            ) : null}
++            <MightNeedYouBadge unsure={todo.unsure} />
 +          </div>
 +        </div>
 +        {!readOnly ? (
@@ -7233,8 +7295,8 @@ index 0000000000..7fa5fa3220
 +
 +  const needsYouCount = questionItems.length + todoItems.length;
 +  const sections = storedReply.sorted.sections;
-+  const allFoldsOpen =
-+    sections.length > 0 && sections.every((_, index) => openFolds[index] === true);
++  const isFoldOpen = (index: number) => openFolds[index] ?? sections[index]?.unplaced === true;
++  const allFoldsOpen = sections.length > 0 && sections.every((_, index) => isFoldOpen(index));
 +  const toggleAllFolds = () => {
 +    const nextOpen = !allFoldsOpen;
 +    setOpenFolds(() => Object.fromEntries(sections.map((_, index) => [index, nextOpen])));
@@ -7456,7 +7518,7 @@ index 0000000000..7fa5fa3220
 +            <SortedReplyFold
 +              key={`${storedReply.messageId}:section:${section.title}:${section.markdown.slice(0, 32)}`}
 +              section={section}
-+              open={openFolds[index] === true}
++              open={isFoldOpen(index)}
 +              onOpenChange={(next) => setOpenFolds((current) => ({ ...current, [index]: next }))}
 +              renderMarkdown={renderMarkdown}
 +            />
@@ -10828,6 +10890,366 @@ index 0000000000..f5e7d358a4
 +  if (/mac|iphone|ipad/i.test(platform)) return "mac";
 +  return /win/i.test(platform) ? "windows" : "linux";
 +}
+diff --git a/apps/web/src/components/chat/sorted-reply/possibleRequests.logic.test.ts b/apps/web/src/components/chat/sorted-reply/possibleRequests.logic.test.ts
+new file mode 100644
+index 0000000000..8f350357bf
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/possibleRequests.logic.test.ts
+@@ -0,0 +1,158 @@
++import { expect, it } from "vite-plus/test";
++import { possibleRequests } from "./possibleRequests.logic";
++import { replyParts, sortedReplyFromModel, type SortedReply } from "./sortedReply.logic";
++
++function sorted(paragraphs: ReadonlyArray<string>, answer: Record<string, unknown> = {}) {
++  const reply = sortedReplyFromModel(
++    replyParts(paragraphs.join("\n\n"))!,
++    JSON.stringify({ lead: [0], questions: [], todos: [], sections: [], ...answer }),
++  );
++  if (reply === null || reply === "unreadable") throw new Error("The reply was not sorted");
++  return reply;
++}
++
++const doubts = ({ questions, todos }: SortedReply) =>
++  [
++    ...questions.map((item) => ({ words: item.question, unsure: item.unsure })),
++    ...todos.map((item) => ({ words: item.title, unsure: item.unsure })),
++  ].flatMap(({ words, unsure }) => (unsure ? [words] : []));
++
++const folded = (parts: ReadonlyArray<number>) => ({
++  sections: [{ title: "Details", summary: "", parts }],
++});
++
++it("shows requests that the model left in a fold", () => {
++  const reply = sorted(
++    [
++      "The search page is live.",
++      "**What I need from you**\nSign in to the hosting console. Deploys stop on 1 January without it.",
++      "**What's left for you:**\n1. **Laptop:** update the plugin.\n2. **Phone:** open the app twice.",
++      "Which time zone should the dates use?",
++      "One thing needs you: rotate the staging key.",
++    ],
++    folded([1, 2, 3, 4]),
++  );
++  expect(doubts(reply)).toEqual([
++    "Which time zone should the dates use?",
++    "Sign in to the hosting console.",
++    "Laptop: update the plugin.",
++    "Phone: open the app twice.",
++    "One thing needs you: rotate the staging key.",
++  ]);
++  expect(reply.todos[0]!.detail).toBe("Deploys stop on 1 January without it.");
++});
++
++it("shows what the model doubts, in the agent's own words", () => {
++  const said = "The old invoices keep their wrong totals.";
++  const reply = sorted(["The totals are right now.", said, "All 40 tests pass."], {
++    unsure: [said, "Is the budget approved for next year?"],
++  });
++  expect(doubts(reply)).toEqual([said]);
++});
++
++it("shows an item whose quote the model changed, and drops an invented one", () => {
++  const reply = sorted(
++    ["The page is live.", "The certificate ends on Friday, and renewal is by hand.", "Tests pass."],
++    {
++      todos: [
++        {
++          title: "Renew the certificate",
++          detail: "",
++          quote: "The certificate ends Friday and the renewal is by hand",
++        },
++        { title: "Book a flight", detail: "", quote: "Book a flight to the conference in May" },
++      ],
++    },
++  );
++  expect(doubts(reply)).toEqual(["The certificate ends on Friday, and renewal is by hand."]);
++});
++
++it("opens the parts that the model did not place and folds the ones it did", () => {
++  const reply = sorted(
++    ["The page is live.", "The cache keeps old pages for an hour.", "All 40 tests pass."],
++    folded([1]),
++  );
++  expect(reply.sections.map(({ markdown, unplaced }) => [markdown, unplaced])).toEqual([
++    ["The cache keeps old pages for an hour.", undefined],
++    ["All 40 tests pass.", true],
++  ]);
++});
++
++it("does not repeat a request that is already listed", () => {
++  const ask = "Should I delete the old exports?";
++  const reply = sorted(
++    ["The export works.", `One question needs your call. ${ask} Let me know what you prefer.`],
++    {
++      questions: [{ question: ask, quote: ask, context: "", mode: "single", options: [] }],
++    },
++  );
++  expect(reply.questions).toHaveLength(1);
++  expect(doubts(reply)).toEqual([]);
++});
++
++it("does not repeat the introduction or the reason of a task", () => {
++  const reply = sorted(
++    [
++      "The build is ready.",
++      "Please try it on your phone:\n\n- Open the inbox.\n- Start a reply.",
++      "- Rotate the staging key. It needs your login.",
++    ],
++    {
++      todos: [
++        { title: "Try the build", detail: "", quote: "Open the inbox.\nStart a reply." },
++        { title: "Rotate the staging key", detail: "", quote: "Rotate the staging key." },
++      ],
++    },
++  );
++  expect(doubts(reply)).toEqual([]);
++});
++
++it("keeps a request that also says what the agent does not have", () => {
++  const reply = sorted([
++    "The export works.",
++    "Two things need you:\n\n- Rotate the key (it ends on Friday, and I do not have access).\n- Open one file to check the cells.",
++    "Which environments get the fix today?",
++    "The old files keep their wrong dates. Tell me if you want me to fix those too.",
++    "The rest is done.",
++    "All tests pass.",
++  ]);
++  expect(doubts(reply)).toEqual([
++    "Which environments get the fix today?",
++    "The old files keep their wrong dates. Tell me if you want me to fix those too.",
++    "Rotate the key (it ends on Friday, and I do not have access).",
++    "Open one file to check the cells.",
++  ]);
++  expect(reply.questions[1]!.background).toBeUndefined();
++});
++
++it("still shows requests when the reply opens with an introduction", () => {
++  const ask = "The renewal is still open on your side.";
++  const reply = sorted(["Here is what I found:", ask, "The rest is done."], folded([1, 2]));
++  expect(doubts(reply)).toEqual([ask]);
++});
++
++it("does not take a few shared words as proof that a request is shown", () => {
++  const quote = "gh auth status";
++  const reply = sorted(
++    [
++      "The upgrade is done.",
++      "On the gateway you need to sign in again, restart the service and then run `gh auth status` to check it.",
++    ],
++    { todos: [{ title: "Check the sign-in", detail: "", quote }] },
++  );
++  expect(doubts(reply)).toHaveLength(1);
++});
++
++it("leaves alone what is not a request", () => {
++  const quiet = [
++    "I'll merge it when the checks pass.",
++    "You don't need to do anything else.",
++    "If it fails, you need to restart the server.",
++    "You should see the new page now.",
++    'The button says "Please try again."',
++    "**Next steps**\n- Add tests for accented letters.",
++    "```\nplease --run you must\n```",
++    "Nothing is left for you to do.",
++  ];
++  expect(possibleRequests([...quiet, "Done.", "All tests pass."])).toEqual([]);
++});
+diff --git a/apps/web/src/components/chat/sorted-reply/possibleRequests.logic.ts b/apps/web/src/components/chat/sorted-reply/possibleRequests.logic.ts
+new file mode 100644
+index 0000000000..58a8401226
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/possibleRequests.logic.ts
+@@ -0,0 +1,190 @@
++import { comparable, plainText } from "./replyText.logic";
++
++export interface PossibleRequest {
++  readonly quote: string;
++  readonly asks: boolean;
++  readonly request?: string;
++}
++
++const FENCED = /^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|$(?![\s\S]))/gm;
++const HEADING_LINE = /^\s*(?:#{1,6}\s|\*\*[^*\n]+\*\*:?\s*$)/;
++const SKIPPED_LINE = /^\s*(?:\||>|<|!\[)/;
++const LIST_ITEM = /^\s*(?:[-*+]|\d{1,9}[.)])\s+/;
++const TOP_LIST_ITEM = /^ {0,1}(?:[-*+]|\d{1,9}[.)])\s+/;
++const FOR_THE_PERSON =
++  /\bneeds? you\W*$|\b(?:left for you|(?:need|needs|needed|wait(?:s|ing)?) (?:from|for|on) you|for you to|on you\b|your (?:turn|side|part|actions?|next steps?)|you (?:need|have) to|only you can|action (?:needed|required))/i;
++const NOTHING_FOR_THE_PERSON =
++  /\b(?:nothing (?:else |more |here |now |new )*(?:(?:is |that )?(?:left|needed|required|needs?|waits?)|for you|you|on you)|needs? nothing|no (?:further |more |other )?(?:action|steps?|input) (?:is |are )?(?:needed|required|from you)|no longer needs?|no need|not needed|(?:you|it|this|that|they)(?: (?:do|does|did|will|would))?(?: not|n['’]t) (?:have to|need))\b/i;
++const HANDS_OVER =
++  /\bplease\b(?! note\b)|\b(?:you(?:['’]ll| will)?(?: \w+)? (?:need to|must|have to)|you should(?! (?:also )?(?:see|get|notice|find|now|hear|expect|know|be able)\b)|I need (?:you|your)\b|(?:need|needs|requires?|wait(?:s|ing)?(?: for| on)?|blocked (?:on|by)|pending|until|without|up to) (?:you\b(?! (?:are|were|have|had|can|see|get)\b)|your (?:\w+ )?(?:approval|call|choice|confirmation|decision|go-ahead|help|input|login|ok|permission|review|sign-?in|sign-?off|answer|reply))|only you can|over to you|it['’]s your (?:call|turn|choice)|(?:open|left|pending|remains?|sits?) (?:on|with) (?:you\b|your side))\b/i;
++const OFFERS =
++  /\b(?:say the word|you can overrule|overrule (?:it|me|that)|(?:let me know|tell me) (?:which|what|whether|how you|(?:if|when) you(?:['’]d| would)? (?:want|like|prefer|rather)|if (?:that|this|it)(?:['’]s| is) (?:wrong|not))|you can (?:either|choose|pick)(?! more than)|unless you(?:['’]d| would)? (?:want|like|prefer|rather)|if you\b(?:[^.?!\n]|[.?!](?!\s)){0,160}\band I(?:['’]ll| will| can)|if you(?:['’]d| would)? (?:want|like|prefer|rather)\b(?:[^.?!\n]|[.?!](?!\s)){0,160}\bI(?:['’]ll| will| can| could)|I (?:can|could) (?:[^.?!\n]|[.?!](?!\s)){0,160}\bif you(?:['’]d| would)? (?:want|like|prefer|rather))\b/i;
++const TELLS_TO_ACT =
++  /^(?:(?:now|then|first|next)\s+)?(?:approve|choose|confirm|install|log in|pick|render|restart|review|rotate|run (?:this|these|it|them|the|both|each)|sign in|submit|tap|try (?:it|this|the)|upload)\b/i;
++const LABEL = /^\*\*[^*\n]{1,60}:\*\*:?\s+|^\*\*[^*\n]{1,60}\*\*:\s+/;
++const DESCRIBES = /^(?:what|how|why|where|when|who)\b/i;
++const COUNTS_REQUESTS =
++  /\b(one|two|three|four|five|\d)\s+(?:\w+\s+)?(?:actions?|decisions?|items?|questions?|steps?|things?)\b/i;
++const AWAITS_ANSWER = /\bwait(?:s|ing)? (?:for|on) your (?:answer|call|choice|decision|reply)\b/i;
++const COUNT_WORDS = ["zero", "one", "two", "three", "four", "five"];
++const ONLY_IF_IT_FAILS =
++  /^(?:if|unless|when|whenever|in case|should)\b(?! you(?:['’]d| would)? (?:want|like|prefer|rather|agree|approve))/i;
++const WANTS_AN_ANSWER = /\b(?:you|your|yours|I|we|me|my|should|shall|which)\b/i;
++const IN_QUOTES = /^["“'‘`*_(]*["“‘`].*["”’`][)*_]*[.?!]?$/;
++const QUOTED_WORDS = /["“][^"“”\n]{3,}["”]/g;
++const POINTS_AT_LAST = /^(?:it|this|that|they|these|those)\b/i;
++const REFERS_BACK =
++  /^(?:let me know|tell me|say the word|just say)\b|\b(?:it|this|that|these|those|them|do so|the same)\b/i;
++const MAX_JOINED_CHARS = 280;
++const MIN_COVERED_SHARE = 0.35;
++const SAYS_BACK = /^(?:let me know|tell me|say the word|just say)\b/i;
++const CLOSING_PARTS = 2;
++const MIN_WORDS = 3;
++
++function sentencesOf(line: string): ReadonlyArray<string> {
++  return line.match(/[^\n]+?(?:[.?!]["”’)*_`]*(?=\s|$)|$)/g) ?? [];
++}
++
++function words(text: string): ReadonlySet<string> {
++  return new Set(
++    comparable(text)
++      .match(/[\p{L}\p{N}][\p{L}\p{N}_./-]*/gu)
++      ?.filter((word) => word.length > 3) ?? [],
++  );
++}
++
++export function sharedWords(text: string, other: string): number {
++  const wanted = words(text);
++  if (wanted.size === 0) return 0;
++  const known = words(other);
++  return [...wanted].filter((word) => known.has(word)).length / wanted.size;
++}
++
++export function closestSentence(parts: ReadonlyArray<string>, quote: string): string | null {
++  let best: string | null = null;
++  let most = 0.6;
++  for (const line of parts.flatMap((part) => part.replace(FENCED, "").split("\n"))) {
++    for (const sentence of sentencesOf(line)) {
++      const shared = Math.min(sharedWords(quote, sentence), sharedWords(sentence, quote) * 1.5);
++      if (shared <= most) continue;
++      most = shared;
++      best = sentence.trim().replace(LIST_ITEM, "");
++    }
++  }
++  return best;
++}
++
++function handsOverBelow(line: string): boolean {
++  return (
++    FOR_THE_PERSON.test(line) && !NOTHING_FOR_THE_PERSON.test(line) && !/\bto know\b/i.test(line)
++  );
++}
++
++export function choicesBelow(part: string, quote: string): ReadonlyArray<string> {
++  if (!/:\W*$/.test(quote)) return [];
++  const lines = part.split("\n");
++  const start = lines.findIndex((line) => comparable(line).includes(comparable(quote)));
++  const below = lines.slice(start + 1).filter((line) => line.trim() !== "");
++  const end = below.findIndex((line) => !LIST_ITEM.test(line) && !/^\s{2,}/.test(line));
++  return (end === -1 ? below : below.slice(0, end))
++    .filter((line) => TOP_LIST_ITEM.test(line))
++    .map((line) => {
++      const text = line.replace(LIST_ITEM, "");
++      const label = /^\*\*([^*\n]+)\*\*/.exec(text)?.[1] ?? sentencesOf(text)[0] ?? text;
++      return label.trim().replace(/[.:]$/, "");
++    });
++}
++
++export function possibleRequests(parts: ReadonlyArray<string>): ReadonlyArray<PossibleRequest> {
++  const found: Array<PossibleRequest> = [];
++  let handedOver: "all" | "list" | null = null;
++  for (const [index, part] of parts.entries()) {
++    const closing = index >= parts.length - CLOSING_PARTS;
++    for (const line of part.replace(FENCED, "").split("\n")) {
++      if (line.trim() === "" || SKIPPED_LINE.test(line)) continue;
++      if (HEADING_LINE.test(line)) {
++        const title = plainText(line.trim().replace(/^#{1,6}\s+/, ""));
++        const asksHere = HANDS_OVER.test(title) && !NOTHING_FOR_THE_PERSON.test(title);
++        handedOver = handsOverBelow(title) ? "all" : null;
++        if (asksHere && !DESCRIBES.test(title) && title.split(/\s+/).length > MIN_WORDS) {
++          found.push({ quote: title, asks: /\?$/.test(title) });
++        }
++        continue;
++      }
++      const listed = LIST_ITEM.test(line);
++      const text = line.trim().replace(LIST_ITEM, "");
++      const before = found.length;
++      let previous = "";
++      for (const sentence of sentencesOf(text)) {
++        const quote = sentence.trim();
++        const said = previous;
++        previous = quote;
++        const whole = plainText(quote);
++        const plain = whole.replace(QUOTED_WORDS, "…");
++        if (plain.split(/\s+/).length < MIN_WORDS || IN_QUOTES.test(quote)) continue;
++        const asks = /\?["”’)*_]*$/.test(whole) && (closing || WANTS_AN_ANSWER.test(plain));
++        const offers = OFFERS.test(plain);
++        const tells = !listed && TELLS_TO_ACT.test(plainText(quote.replace(LABEL, "")));
++        const hands =
++          (HANDS_OVER.test(plain) || tells) &&
++          !NOTHING_FOR_THE_PERSON.test(plain) &&
++          !ONLY_IF_IT_FAILS.test(plain);
++        if (!asks && !offers && !hands) continue;
++        const joined = `${said} ${quote}`;
++        const needsMore =
++          said !== "" &&
++          REFERS_BACK.test(plain) &&
++          joined.length <= MAX_JOINED_CHARS &&
++          found.at(-1)?.quote.endsWith(said) !== true;
++        found.push({
++          quote: needsMore ? joined : quote,
++          asks: asks || offers,
++          ...(needsMore ? { request: quote } : {}),
++        });
++      }
++      const nested = listed && !TOP_LIST_ITEM.test(line);
++      const introduces = /:\**\s*$/.test(line);
++      const unread = found.length === before && !nested && (listed || !introduces);
++      const below = handedOver === "all" || (handedOver === "list" && listed);
++      if (below && unread && !NOTHING_FOR_THE_PERSON.test(text)) {
++        const quote = sentencesOf(text)[0]?.trim() ?? text;
++        found.push({ quote, asks: /\?\W*$/.test(quote) });
++      }
++      if (!listed) {
++        handedOver = introduces && (handedOver !== null || handsOverBelow(line)) ? "list" : null;
++      }
++    }
++  }
++  return found;
++}
++
++export function requestsAnnounced(quote: string): number {
++  if (AWAITS_ANSWER.test(quote)) return 1;
++  const named = COUNTS_REQUESTS.exec(quote)?.[1]?.toLowerCase();
++  const saysWhat = /:\W*\w/.test(plainText(quote));
++  if (named === undefined || saysWhat || !HANDS_OVER.test(quote)) return Infinity;
++  return /\d/.test(named) ? Number(named) : COUNT_WORDS.indexOf(named);
++}
++
++export function isAlreadyShown(
++  { quote: shownQuote, request }: PossibleRequest,
++  part: string,
++  whole: string,
++  shown: ReadonlyArray<{ readonly quote: string; readonly text: string; readonly asks: boolean }>,
++): boolean {
++  const quote = request ?? shownQuote;
++  const wanted = comparable(quote);
++  const beside = comparable(part);
++  const items = shown.filter((item) => item.text !== "" || item.asks).length;
++  if (requestsAnnounced(quote) <= items) return true;
++  return shown.some((item) => {
++    const own = comparable(item.quote);
++    if (own === "") return false;
++    if (own.includes(wanted)) return true;
++    if (wanted.includes(own) && own.length >= wanted.length * MIN_COVERED_SHARE) return true;
++    if (wanted.endsWith(":") && whole.includes(`${wanted} ${own}`)) return true;
++    if (POINTS_AT_LAST.test(wanted) && whole.includes(`${own} ${wanted}`)) return true;
++    if (item.asks && SAYS_BACK.test(plainText(quote)) && beside.includes(own)) return true;
++    return sharedWords(quote, `${item.quote} ${item.text}`) >= 0.75;
++  });
++}
 diff --git a/apps/web/src/components/chat/sorted-reply/replyArchive.ts b/apps/web/src/components/chat/sorted-reply/replyArchive.ts
 new file mode 100644
 index 0000000000..edd16dff11
@@ -11195,10 +11617,10 @@ index 0000000000..7efc77f5a5
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/replyCommands.logic.test.ts b/apps/web/src/components/chat/sorted-reply/replyCommands.logic.test.ts
 new file mode 100644
-index 0000000000..c228096c03
+index 0000000000..870c9f75a6
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/replyCommands.logic.test.ts
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,170 @@
 +import { describe, expect, it } from "vite-plus/test";
 +import { plainText } from "./replyText.logic";
 +import { replyParts, sortedReplyFromModel } from "./sortedReply.logic";
@@ -11329,7 +11751,9 @@ index 0000000000..c228096c03
 +    );
 +    expect(commands!.map(({ markdown }) => markdown).join()).not.toContain("bun run check");
 +    expect(sections.map(({ markdown }) => markdown).join()).toContain("bun run check");
-+    expect(sorted(SIGN_IN, []).commands).toHaveLength(2);
++    const [found] = sorted(SIGN_IN, []).todos;
++    expect(found).toMatchObject({ unsure: true, title: "Run these from this Mac, one at a time." });
++    expect(found!.commands).toHaveLength(2);
 +  });
 +
 +  it("keeps a task that quotes only the command, but not a command that the agent ran", () => {
@@ -12861,10 +13285,10 @@ index 0000000000..1696c4a3a4
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReply.logic.ts b/apps/web/src/components/chat/sorted-reply/sortedReply.logic.ts
 new file mode 100644
-index 0000000000..0fa7523d5d
+index 0000000000..00362ec6a0
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortedReply.logic.ts
-@@ -0,0 +1,811 @@
+@@ -0,0 +1,937 @@
 +import * as Option from "effect/Option";
 +import * as Schema from "effect/Schema";
 +import {
@@ -12876,6 +13300,13 @@ index 0000000000..0fa7523d5d
 +  type ReplyCommand,
 +} from "./replyCommands.logic";
 +import { answerMode, withBothAnswers, withEveryChoice } from "./replyChoices.logic";
++import {
++  choicesBelow,
++  closestSentence,
++  isAlreadyShown,
++  possibleRequests,
++  requestsAnnounced,
++} from "./possibleRequests.logic";
 +import { asksForFact, cleanInline, comparable, FENCE, plainText } from "./replyText.logic";
 +
 +const MIN_REPLY_CHARS = 500;
@@ -12892,6 +13323,7 @@ index 0000000000..0fa7523d5d
 +const MAX_LEAD_CHARS = 320;
 +const MAX_FOLD_TITLE_CHARS = 56;
 +const MAX_UNSHOWN_CHARS = 80;
++const MAX_AFTER_CHARS = 240;
 +
 +const ModelSort = Schema.Struct({
 +  lead: Schema.Array(Schema.Number),
@@ -12928,6 +13360,7 @@ index 0000000000..0fa7523d5d
 +      about: Schema.optionalKey(Schema.Array(Schema.Number)),
 +    }),
 +  ),
++  unsure: Schema.optionalKey(Schema.Array(Schema.String)),
 +});
 +type ModelSort = typeof ModelSort.Type;
 +
@@ -12946,6 +13379,7 @@ index 0000000000..0fa7523d5d
 +  readonly quote: string;
 +  readonly background?: string;
 +  readonly commands?: ReadonlyArray<string>;
++  readonly unsure?: boolean;
 +}
 +
 +export interface SortedTodo {
@@ -12955,12 +13389,14 @@ index 0000000000..0fa7523d5d
 +  readonly quote: string;
 +  readonly background?: string;
 +  readonly commands?: ReadonlyArray<string>;
++  readonly unsure?: boolean;
 +}
 +
 +export interface SortedSection {
 +  readonly title: string | null;
 +  readonly summary: string;
 +  readonly markdown: string;
++  readonly unplaced?: boolean;
 +}
 +
 +export interface SortedReply {
@@ -13050,7 +13486,7 @@ index 0000000000..0fa7523d5d
 +
 +export const MODEL_SORT_JSON_SCHEMA = {
 +  type: "object",
-+  required: ["lead", "headline", "stillWorking", "questions", "todos", "sections"],
++  required: ["lead", "headline", "stillWorking", "questions", "todos", "unsure", "sections"],
 +  properties: {
 +    lead: { type: "array", items: { type: "integer" }, maxItems: 2 },
 +    headline: strings,
@@ -13088,6 +13524,7 @@ index 0000000000..0fa7523d5d
 +        properties: { quote: strings, about: partNumbers, title: strings, detail: strings },
 +      },
 +    },
++    unsure: { type: "array", maxItems: 6, items: strings },
 +    sections: {
 +      type: "array",
 +      maxItems: 8,
@@ -13137,6 +13574,8 @@ index 0000000000..0fa7523d5d
 +- about: the part numbers that explain it. Always include every part that holds a command the person must run for this todo. The app shows those commands under the title, exactly as in the reply.
 +- title: a short instruction that starts with a verb and names the thing, so that it makes sense without the reply. Say what the command does, such as "Sign in to GitHub on the build server", instead of writing out a long command.
 +- detail: why the person must do it, where to do it and any deadline, as the reply states, in at most two short sentences. Empty when the reply says none of these.
++
++unsure: exact sentences, copied from the reply, that might need the person when you are not certain enough to make them a question or a todo. A request that the person never sees does far more harm than one extra line, so when in doubt, put it here. Never leave a doubt only in a section. Do not repeat a question or a todo here, and do not list work the agent did or will do. Empty when you have no doubt.
 +
 +sections: put every remaining part in a section with a short plain title. summary is one plain sentence of at most 15 words with the actual finding, not a description of the section. Leave out parts that only contain the questions or todos, and the lead parts.
 +
@@ -13354,6 +13793,13 @@ index 0000000000..0fa7523d5d
 +    : { lead: cut, rest: rest === "" ? "" : [...headings, rest].join("\n").trim() };
 +}
 +
++function sentencesAfter(part: string, quote: string): string {
++  const line = part.split("\n").find((entry) => comparable(entry).includes(comparable(quote)));
++  if (line === undefined || !line.includes(quote)) return "";
++  const after = line.slice(line.indexOf(quote) + quote.length).replace(/^[*_\s]+/, "");
++  return balanced(after) ? sentencesWithin(after, MAX_AFTER_CHARS) : "";
++}
++
 +function isHeadingLine(line: string): boolean {
 +  return HEADING.test(line) || BOLD_HEADING.test(line);
 +}
@@ -13456,91 +13902,92 @@ index 0000000000..0fa7523d5d
 +    return finder.markdown(chosen);
 +  };
 +
-+  const questions = sort.questions
-+    .filter(
-+      (item) =>
-+        plainText(item.question) !== "" &&
-+        !(sort.questions.length > 1 && answersEverything.test(item.quote)) &&
-+        asksForDecision(item.quote, partWith(item.quote)) &&
-+        grounded(item.quote),
-+    )
-+    .map((item): SortedQuestion => {
-+      const quote = exactQuote(partWith(item.quote) || reply, item.quote);
-+      const question =
-+        exactCode(inAgentVoice(cleanInline(item.question), item.quote), reply) ??
-+        cleanInline(sentenceWith(quote, /\?/) ?? quote);
-+      const commands = showCommands(finder.besideQuote(item.quote), true);
-+      const asked = plainText(question);
-+      const wantsWords = opensWithQuestionWord.test(asked);
-+      const canPrefer = !asksForFact.test(asked) && statesPreference.test(partWith(item.quote));
-+      const labels = new Set<string>();
-+      const options = item.options.filter((option) => {
-+        const label = comparable(option.label);
-+        if (label === "" || labels.has(label)) return false;
-+        if (wantsWords && YES_NO_LABEL.test(label)) return false;
-+        labels.add(label);
-+        return true;
-+      });
-+      const cleaned = options.map((option) => ({
-+        ...option,
-+        label: cleanInline(option.label),
-+        detail: exactSentences(cleanInline(option.detail), reply),
-+        recommended: option.recommended && canPrefer,
-+      }));
-+      const usable = withEveryChoice(asked, withBothAnswers(asked, cleaned), reply);
-+      const recommended = usable.filter((option) => option.recommended).length;
-+      const mode = answerMode({ question, quote, mode: item.mode }, usable, partWith(item.quote));
-+      return {
-+        id: itemId("question", item.quote),
-+        question,
-+        context: exactSentences(cleanInline(item.context), reply),
-+        mode,
-+        options:
-+          mode !== "multiple" && recommended > 1
-+            ? usable.map((option) => ({ ...option, recommended: false }))
-+            : usable,
-+        quote,
-+        ...backgroundOf(item.quote, item.about),
-+        ...(commands.length === 0 ? {} : { commands }),
-+      };
++  type AskedItem = ModelSort["questions"][number];
++  type HandedItem = ModelSort["todos"][number];
++  const readQuestion = (item: AskedItem): SortedQuestion => {
++    const quote = exactQuote(partWith(item.quote) || reply, item.quote);
++    const question =
++      exactCode(inAgentVoice(cleanInline(item.question), item.quote), reply) ??
++      cleanInline(sentenceWith(quote, /\?/) ?? quote);
++    const commands = showCommands(finder.besideQuote(item.quote), true);
++    const asked = plainText(question);
++    const wantsWords = opensWithQuestionWord.test(asked);
++    const canPrefer = !asksForFact.test(asked) && statesPreference.test(partWith(item.quote));
++    const labels = new Set<string>();
++    const options = item.options.filter((option) => {
++      const label = comparable(option.label);
++      if (label === "" || labels.has(label)) return false;
++      if (wantsWords && YES_NO_LABEL.test(label)) return false;
++      labels.add(label);
++      return true;
 +    });
++    const cleaned = options.map((option) => ({
++      ...option,
++      label: cleanInline(option.label),
++      detail: exactSentences(cleanInline(option.detail), reply),
++      recommended: option.recommended && canPrefer,
++    }));
++    const usable = withEveryChoice(asked, withBothAnswers(asked, cleaned), reply);
++    const recommended = usable.filter((option) => option.recommended).length;
++    const mode = answerMode({ question, quote, mode: item.mode }, usable, partWith(item.quote));
++    return {
++      id: itemId("question", item.quote),
++      question,
++      context: exactSentences(cleanInline(item.context), reply),
++      mode,
++      options:
++        mode !== "multiple" && recommended > 1
++          ? usable.map((option) => ({ ...option, recommended: false }))
++          : usable,
++      quote,
++      ...backgroundOf(item.quote, item.about),
++      ...(commands.length === 0 ? {} : { commands }),
++    };
++  };
++  const readTodo = (item: HandedItem): SortedTodo => {
++    const quote = exactQuote(partWith(item.quote) || reply, item.quote);
++    const title = exactCode(cleanInline(item.title), reply) ?? agentWords(quote);
++    const detail = exactSentences(cleanInline(item.detail), reply);
++    const others = besideOther(item.quote);
++    const beside = finder.besideQuote(item.quote);
++    const explained = finder
++      .inParts(item.about ?? [])
++      .filter((index) => !others.has(index) && !beside.includes(index));
++    const commands = [
++      ...showCommands([...beside, ...explained].sort((a, b) => a - b)),
++      ...commandsInWords(finder.sentencesWith(item.quote), `${title} ${detail}`),
++    ];
++    return {
++      id: itemId("todo", item.quote),
++      title,
++      detail,
++      quote,
++      ...backgroundOf(item.quote, item.about),
++      ...(commands.length === 0 ? {} : { commands }),
++    };
++  };
++
++  const surelyAsked = sort.questions.filter(
++    (item) =>
++      plainText(item.question) !== "" &&
++      !(sort.questions.length > 1 && answersEverything.test(item.quote)) &&
++      asksForDecision(item.quote, partWith(item.quote)) &&
++      grounded(item.quote),
++  );
 +  const requests = plainRequests(
 +    parts,
 +    [...sort.questions, ...sort.todos].map(({ quote }) => quote),
 +  );
-+  const todos = [...sort.todos, ...requests]
-+    .filter(
-+      (item) =>
-+        plainText(item.title) !== "" &&
-+        !notATask.test(plainText(item.title)) &&
-+        !(
-+          isAgentWork(item.title, item.quote) &&
-+          isAgentWork(item.title, finder.wordsAround(item.quote))
-+        ) &&
-+        grounded(item.quote),
-+    )
-+    .map((item): SortedTodo => {
-+      const quote = exactQuote(partWith(item.quote) || reply, item.quote);
-+      const title = exactCode(cleanInline(item.title), reply) ?? agentWords(quote);
-+      const detail = exactSentences(cleanInline(item.detail), reply);
-+      const others = besideOther(item.quote);
-+      const beside = finder.besideQuote(item.quote);
-+      const explained = finder
-+        .inParts(item.about ?? [])
-+        .filter((index) => !others.has(index) && !beside.includes(index));
-+      const commands = [
-+        ...showCommands([...beside, ...explained].sort((a, b) => a - b)),
-+        ...commandsInWords(finder.sentencesWith(item.quote), `${title} ${detail}`),
-+      ];
-+      return {
-+        id: itemId("todo", item.quote),
-+        title,
-+        detail,
-+        quote,
-+        ...backgroundOf(item.quote, item.about),
-+        ...(commands.length === 0 ? {} : { commands }),
-+      };
-+    });
++  const surelyHanded = [...sort.todos, ...requests].filter(
++    (item) =>
++      plainText(item.title) !== "" &&
++      !notATask.test(plainText(item.title)) &&
++      !(
++        isAgentWork(item.title, item.quote) &&
++        isAgentWork(item.title, finder.wordsAround(item.quote))
++      ) &&
++      grounded(item.quote),
++  );
 +
 +  const free = new Set(parts.keys());
 +  const take = (indexes: ReadonlyArray<number>) =>
@@ -13551,7 +13998,101 @@ index 0000000000..0fa7523d5d
 +    leadParts.map((index) => parts[index]!).join("\n\n"),
 +  );
 +
-+  const folds: Array<{ title: string; summary: string; indexes: Array<number> }> = [];
++  const sure = { questions: surelyAsked.map(readQuestion), todos: surelyHanded.map(readTodo) };
++  const shown = [
++    { quote: lead, text: "", asks: false },
++    ...sure.questions.map((item) => ({
++      quote: item.quote,
++      text: [
++        item.question,
++        item.context,
++        ...item.options.flatMap(({ label, detail }) => [label, detail]),
++      ].join(" "),
++      asks: true,
++    })),
++    ...sure.todos.map((item) => ({
++      quote: item.quote,
++      text: `${item.title} ${item.detail}`,
++      asks: false,
++    })),
++  ];
++  const besideSure = new Set(
++    [...surelyAsked, ...surelyHanded].flatMap(({ quote }) => finder.besideQuote(quote)),
++  );
++  const doubted = [
++    ...sort.questions.filter((item) => !surelyAsked.includes(item)).map(({ quote }) => quote),
++    ...sort.todos
++      .filter((item) => !surelyHanded.includes(item) && !whole.includes(comparable(item.quote)))
++      .map(({ quote }) => quote),
++    ...(sort.unsure ?? []),
++  ].flatMap((said) => {
++    const quote = whole.includes(comparable(said)) ? said : closestSentence(parts, said);
++    return quote === null ? [] : [{ quote, asks: quote.includes("?") }];
++  });
++  const possible = [...possibleRequests(parts), ...doubted];
++  const introduces = ({ quote }: { readonly quote: string }) => requestsAnnounced(quote) < Infinity;
++  const unsure = [
++    ...possible.filter((item) => !introduces(item)),
++    ...possible.filter(introduces),
++  ].filter((item) => {
++    const beside = finder.besideQuote(item.quote);
++    const settled =
++      (beside.length > 0 && beside.every((index) => besideSure.has(index))) ||
++      (reportsBack.test(item.quote) && !offersChoice.test(item.quote)) ||
++      (sure.questions.length > 0 && answersEverything.test(item.quote)) ||
++      isAlreadyShown(item, partWith(item.quote), whole, shown);
++    if (settled || !grounded(item.quote)) return false;
++    shown.push({ ...item, text: item.quote });
++    return true;
++  });
++  const partsBefore = (quote: string) => {
++    const asked = source.findIndex((part) => part.includes(comparable(quote)));
++    if (asked === -1 || source[asked]!.length - comparable(quote).length >= MAX_UNSHOWN_CHARS) {
++      return [];
++    }
++    return [asked - 3, asked - 2, asked - 1].filter((index) => index >= 0);
++  };
++  const inWords = ({ quote }: { readonly quote: string }) => ({
++    quote,
++    title: agentWords(quote),
++    question: agentWords(quote),
++    context: "",
++    detail: sentencesAfter(partWith(quote), quote),
++    mode: "single" as const,
++    options: choicesBelow(partWith(quote), quote).map((label) => ({
++      label,
++      detail: "",
++      recommended: false,
++    })),
++    about: partsBefore(quote),
++  });
++  const questions = [
++    ...sure.questions,
++    ...unsure
++      .filter(({ asks }) => asks)
++      .map((item) => {
++        const { background, ...question } = readQuestion(inWords(item));
++        const saysItAll = "request" in item && partsBefore(item.quote).length > 0;
++        return {
++          ...question,
++          ...(background === undefined || saysItAll ? {} : { background }),
++          unsure: true,
++        };
++      }),
++  ];
++  const todos = [
++    ...sure.todos,
++    ...unsure
++      .filter(({ asks }) => !asks)
++      .map((item) => ({ ...readTodo(inWords(item)), unsure: true })),
++  ];
++
++  const folds: Array<{
++    title: string;
++    summary: string;
++    indexes: Array<number>;
++    unplaced: boolean;
++  }> = [];
 +  for (const entry of sort.sections) {
 +    const indexes = take(entry.parts);
 +    if (indexes.length === 0) continue;
@@ -13559,6 +14100,7 @@ index 0000000000..0fa7523d5d
 +      title: plainText(entry.title),
 +      summary: exactSentences(cleanInline(entry.summary), reply),
 +      indexes,
++      unplaced: false,
 +    });
 +  }
 +  const quotes = [...questions, ...todos].map((item) => comparable(item.quote));
@@ -13570,19 +14112,27 @@ index 0000000000..0fa7523d5d
 +    const left = source[index]!.length - covered.reduce((sum, length) => sum + length, 0);
 +    return shown.length + blocks.length > 0 && left < MAX_UNSHOWN_CHARS;
 +  };
++  const hasItem = (index: number) => quotes.some((quote) => source[index]!.includes(quote));
 +  for (const index of [...free].filter((entry) => !shownAsItems(entry))) {
-+    const before = folds.find(({ indexes }) => indexes.includes(index - 1));
++    const before = folds.find(
++      ({ indexes, unplaced }) => unplaced && !hasItem(index) && indexes.includes(index - 1),
++    );
 +    if (before === undefined || isHeadingLine(parts[index]!.split("\n")[0]!)) {
-+      folds.push({ title: "", summary: "", indexes: [index] });
++      folds.push({ title: "", summary: "", indexes: [index], unplaced: !hasItem(index) });
 +    } else {
 +      before.indexes.push(index);
 +    }
 +  }
 +  const sections = folds
 +    .sort((a, b) => a.indexes[0]! - b.indexes[0]!)
-+    .map(({ title, summary, indexes }): SortedSection => {
++    .map(({ title, summary, indexes, unplaced }): SortedSection => {
 +      const markdown = indexes.map((index) => parts[index]!).join("\n\n");
-+      return { title: title || foldTitle(markdown) || null, summary, markdown };
++      return {
++        title: title || foldTitle(markdown) || null,
++        summary,
++        markdown,
++        ...(unplaced ? { unplaced } : {}),
++      };
 +    });
 +  if (leadRest !== "") {
 +    sections.unshift({ title: foldTitle(leadRest) || null, summary: "", markdown: leadRest });
@@ -15912,10 +16462,10 @@ index 0000000000..f404783b0c
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sorterSample.ts b/apps/web/src/components/chat/sorted-reply/sorterSample.ts
 new file mode 100644
-index 0000000000..718d41ec8d
+index 0000000000..efe5b3e113
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sorterSample.ts
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,53 @@
 +import type { SorterResult } from "./sorterClient";
 +import { askSorter } from "./sorterClient";
 +import type { SortedReply } from "./sortedReply.logic";
@@ -15963,8 +16513,9 @@ index 0000000000..718d41ec8d
 +      sorted: outcome.value,
 +      seconds: (performance.now() - started) / 1000,
 +      foundEverything:
-+        questions.some((question) => /time zone|utc/i.test(question.question)) &&
-+        todos.some((todo) => /EXPORT_BUCKET|secret/i.test(todo.title)),
++        questions.some(
++          (question) => !question.unsure && /time zone|utc/i.test(question.question),
++        ) && todos.some((todo) => !todo.unsure && /EXPORT_BUCKET|secret/i.test(todo.title)),
 +    },
 +  };
 +}

@@ -126,6 +126,12 @@ Enter an address that ends before `/chat/completions`, for example `http://192.1
 
 Each fold opens to the agent's exact words. You can show the exact sentence behind each question and task. If the agent says that it will carry on by itself, the card says **Still working**, so you know that you can wait.
 
+### If it is not sure, it shows you
+
+Some sentences may or may not be a request. Sorted Reply does not hide those in a fold. It lists them with your questions and tasks, in the agent's own words, with the label **Might need you**. If one is not for you, choose the **X**.
+
+It also checks the reply for requests that the model missed. Text that the model did not sort starts open, so you can see it.
+
 ### Answer in place
 
 Each question says what it is about and what follows from each answer, so you can decide without the original reply. **Show background** opens the part of the reply that explains it.
@@ -209,8 +215,8 @@ Open questions and tasks move to **Done** by themselves when you settle or archi
 
 - Replies shorter than 500 characters are not sorted. They appear in **Updates**.
 - For replies longer than 24,000 characters, the model reads the parts that ask for something in full and shortened versions of the rest. You still see all the text.
-- The model can miss or misread an item. The original reply is always one click away.
-- Replies that an older build sorted keep their old items. To get missing commands, background or options, use the refresh button on that reply.
+- Sorted Reply can still miss or misread an item, and some **Might need you** items will not be for you. The original reply is always one click away.
+- Replies that an older build sorted keep their old items. To get missing commands, background, options or **Might need you** items, use the refresh button on that reply.
 - T3 Code loads one custom frontend at a time.
 - Each T3 Code release needs a new Sorted Reply build. After T3 Code updates, run `npx t3extensions update`, or restore the bundled frontend until a build is ready.
 
