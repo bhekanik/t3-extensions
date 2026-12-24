@@ -69,8 +69,8 @@ After you connect a model, it sorts a sample reply so you can see the result. Th
 
 | Model | Download | Memory | Score in my test | Time for each reply |
 | --- | --- | --- | --- | --- |
-| [gemma4](https://ollama.com/library/gemma4) | 9.6 GB | 16 GB | 9.8 of 10 | About 4 seconds |
-| [gemma3:4b](https://ollama.com/library/gemma3) | 3.3 GB | 8 GB | 7.6 of 10 | About 5 seconds |
+| [gemma4](https://ollama.com/library/gemma4) | 9.6 GB | 16 GB | 9.9 of 10 | About 5 seconds |
+| [gemma3:4b](https://ollama.com/library/gemma3) | 3.3 GB | 8 GB | 8.5 of 10 | About 5 seconds |
 
 The test sorts nine made-up replies on my Mac and counts the questions, options and tasks that come out right. The first reply takes longer, because Ollama loads the model.
 
@@ -104,7 +104,7 @@ Paste the key and choose **Connect**. The setup recognises the service from most
 | OpenRouter | [openrouter.ai](https://openrouter.ai/settings/keys) |
 | Groq, Mistral, DeepSeek, xAI, Together, Fireworks, Vercel AI Gateway | Pick the service in the setup, then follow its link |
 
-Claude Haiku 5.5, through OpenRouter, scored 10 of 10 in the same test. For the other services I checked only that T3 Code reaches them and reads their errors, not how well they sort.
+Claude Haiku 5.5, through OpenRouter, scored 10 of 10 in the same test with build 3. For the other services I checked only that T3 Code reaches them and reads their errors, not how well they sort.
 
 A ChatGPT or Claude subscription does not include an API key. Use a key with a spending limit, because T3 Code saves it without encryption.
 
@@ -124,9 +124,11 @@ Enter an address that ends before `/chat/completions`, for example `http://192.1
 | --- | --- |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="previews/original-dark.webp"><img alt="The original reply: several screens of headings, code and tables, with the questions at the end" src="previews/original-light.webp"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="previews/sorted-dark.webp"><img alt="The sorted reply: the result first, then questions, tasks and three folded sections" src="previews/sorted-light.webp"></picture> |
 
-Each fold opens to the agent's exact words. You can show the exact sentence behind each question and task.
+Each fold opens to the agent's exact words. You can show the exact sentence behind each question and task. If the agent says that it will carry on by itself, the card says **Still working**, so you know that you can wait.
 
 ### Answer in place
+
+Each question says what it is about and what follows from each answer, so you can decide without the original reply. **Show background** opens the part of the reply that explains it.
 
 Click an option, press its number, or write your own answer. Multiple-choice questions stay open until you choose **Done**. Tick a task when you finish it, and add a note if the agent needs one.
 
@@ -135,9 +137,19 @@ Click an option, press its number, or write your own answer. Multiple-choice que
   <img alt="A multiple-choice question with Staging and Canary ticked, and a Done button" src="previews/multiple-choice-light.webp" width="640">
 </picture>
 
+### Copy the exact command
+
+When a task needs a command, the command is under the task with a **Copy** button. In a thread, it also has **Run in terminal**. Sorted Reply copies commands from the reply, character for character. If the model changes one, you see the agent's own sentence instead. Other commands for you are in the list **Commands in this reply**.
+
+### Hand tasks back to the agent
+
+Some tasks are ones that the agent can do. Choose **Let the agent do it** on a task, or **Let the agent do all**. The agent gets a message that says you did not do them, and that asks it to do each one that it can. It then tells you which ones it cannot do, and why. **Done** shows them as handed to the agent, not as done by you.
+
 ### Send everything as one message
 
-Nothing goes to the agent until you send it. The tray above the message box collects your answers and ticks. It also lists open items from older replies. If you answer one of those much later, the message quotes the original request, so the agent knows what you mean.
+Your answers and ticks stay with you until you send them. The tray above the message box collects your answers and ticks. It also lists open items from older replies. If you answer one of those much later, the message quotes the original request, so the agent knows what you mean.
+
+Three buttons send a message at once: **Let the agent do it**, **Carry on**, and **Ask if it is all done**. The last two appear under the newest reply.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="previews/tray-dark.webp">
@@ -167,7 +179,7 @@ Give a task a date, a flag, a checklist and private notes, or add your own tasks
 - **Updates** shows the newest result of each thread for three days. It leaves sooner when you open the thread, reply in it, settle it or archive it.
 - **Reading** keeps long replies for 14 days, or until you read them, settle the thread or archive it. The reader opens beside the list of views and keeps your place.
 - **Outputs** lists the pull requests, files and links from the last seven days.
-- **Done** lists what you answered, finished or dismissed. You can reopen each item.
+- **Done** lists what you answered, finished, dismissed or handed to the agent. You can reopen each item.
 
 Open questions and tasks move to **Done** by themselves when you settle or archive their thread, or after 14 days without a change. Tasks with a date, a flag, a checklist or notes stay. If you un-settle or unarchive the thread, the items that left with it come back.
 
@@ -196,6 +208,7 @@ Open questions and tasks move to **Done** by themselves when you settle or archi
 - Replies shorter than 500 characters are not sorted. They appear in **Updates**.
 - For replies longer than 24,000 characters, the model reads the parts that ask for something in full and shortened versions of the rest. You still see all the text.
 - The model can miss or misread an item. The original reply is always one click away.
+- Replies that an older build sorted keep their old items. Commands and background appear on replies that this build sorts.
 - T3 Code loads one custom frontend at a time.
 - Each T3 Code release needs a new Sorted Reply build. After T3 Code updates, run `npx t3extensions update`, or restore the bundled frontend until a build is ready.
 
