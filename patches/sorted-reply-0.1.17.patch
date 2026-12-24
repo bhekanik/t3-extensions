@@ -303,12 +303,55 @@ index 0000000000..038e21f81b
 +    </form>
 +  );
 +}
+diff --git a/apps/web/src/components/chat/sorted-reply/DeclineButton.tsx b/apps/web/src/components/chat/sorted-reply/DeclineButton.tsx
+new file mode 100644
+index 0000000000..2d9aea11fa
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/DeclineButton.tsx
+@@ -0,0 +1,37 @@
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import { T, useGT } from "gt-react";
++import { ForwardIcon } from "lucide-react";
++import { Button } from "../../ui/button";
++import { plainText } from "./replyText.logic";
++import type { ThreadItem } from "./sortedReplyItems.logic";
++import { useSendItems } from "./useSendItems";
++
++export function DeclineButton({
++  threadRef,
++  entry,
++  onDeclined,
++}: {
++  readonly threadRef: ScopedThreadRef;
++  readonly entry: ThreadItem;
++  readonly onDeclined?: () => void;
++}) {
++  const gt = useGT();
++  const { cannotSend, sendItems } = useSendItems();
++  const reason = cannotSend(threadRef);
++  const { item } = entry;
++  const title = plainText(item.kind === "todo" ? item.todo.title : item.question.question);
++  return (
++    <Button
++      size="xs"
++      variant="ghost-muted"
++      data-decline="true"
++      disabled={reason !== null}
++      title={reason ?? undefined}
++      aria-label={gt`Tell the agent that this is not needed: ${{ title }}`}
++      onClick={() => sendItems(threadRef, [entry], "declined", onDeclined)}
++    >
++      <ForwardIcon aria-hidden="true" />
++      <T>Tell the agent</T>
++    </Button>
++  );
++}
 diff --git a/apps/web/src/components/chat/sorted-reply/DeskDone.tsx b/apps/web/src/components/chat/sorted-reply/DeskDone.tsx
 new file mode 100644
-index 0000000000..29152ca1a3
+index 0000000000..89c3eef940
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/DeskDone.tsx
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,135 @@
 +import { T, useGT } from "gt-react";
 +import { HistoryIcon, RotateCcwIcon } from "lucide-react";
 +import { useState } from "react";
@@ -316,6 +359,7 @@ index 0000000000..29152ca1a3
 +import { Button } from "../../ui/button";
 +import { toastManager } from "../../ui/toast";
 +import { AskThread } from "./AskThread";
++import { DeclineButton } from "./DeclineButton";
 +import { DeskEmpty, DeskGroup, DeskList, keepFocusNear, MoreButton, ThreadLine } from "./DeskParts";
 +import { InlineRichText } from "./InlineRichText";
 +import { groupByDay, type DoneEntry } from "./desk.logic";
@@ -334,6 +378,7 @@ index 0000000000..29152ca1a3
 +    answered: gt`Answered`,
 +    done: gt`Done`,
 +    "handed-over": gt`Handed to the agent`,
++    declined: gt`Not needed, and the agent knows`,
 +    dismissed: gt`Dismissed`,
 +    left: gt`Untouched for 14 days`,
 +    closed: gt`Thread settled or archived`,
@@ -377,6 +422,9 @@ index 0000000000..29152ca1a3
 +          )}
 +        </div>
 +      </div>
++      {origin.source === "agent" && outcome === "dismissed" ? (
++        <DeclineButton threadRef={origin.thread.ref} entry={origin.entry} />
++      ) : null}
 +      <Button
 +        size="xs"
 +        variant="ghost-muted"
@@ -747,10 +795,10 @@ index 0000000000..05de8088e0
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/DeskReading.tsx b/apps/web/src/components/chat/sorted-reply/DeskReading.tsx
 new file mode 100644
-index 0000000000..ce44074acd
+index 0000000000..a2e0065a26
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/DeskReading.tsx
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,310 @@
 +import { T, useGT } from "gt-react";
 +import { ArrowLeftIcon, ArrowUpRightIcon, BookOpenIcon, CheckIcon } from "lucide-react";
 +import { useEffect, useRef } from "react";
@@ -779,6 +827,7 @@ index 0000000000..ce44074acd
 +import { useDeskStore, type ReaderTextSize } from "./deskStore";
 +import { useNeedsYouSheetStore } from "./needsYouStore";
 +import { plainText } from "./replyText.logic";
++import { sectionBody } from "./sortedReply.logic";
 +import { useOpenThread } from "./useThreadMessenger";
 +
 +const TEXT_SIZES: Readonly<Record<ReaderTextSize, string>> = {
@@ -1040,7 +1089,7 @@ index 0000000000..ce44074acd
 +                    {section.title}
 +                  </h3>
 +                )}
-+                <DeskMarkdown thread={reply.thread} text={section.markdown} />
++                <DeskMarkdown thread={reply.thread} text={sectionBody(section)} />
 +              </section>
 +            ))}
 +          </div>
@@ -1598,22 +1647,17 @@ index 0000000000..79273580e4
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/HandOverButton.tsx b/apps/web/src/components/chat/sorted-reply/HandOverButton.tsx
 new file mode 100644
-index 0000000000..0909efd9f3
+index 0000000000..28dfd588bc
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/HandOverButton.tsx
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,40 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { T, useGT } from "gt-react";
 +import { ForwardIcon } from "lucide-react";
-+import { flushSync } from "react-dom";
 +import { Button } from "../../ui/button";
-+import { toastManager } from "../../ui/toast";
-+import { keepFocusNear } from "./DeskParts";
-+import { handOverMessage } from "./handOver.logic";
 +import { plainText } from "./replyText.logic";
 +import type { ThreadItem } from "./sortedReplyItems.logic";
-+import { useSortedReplyStore } from "./sortedReplyStore";
-+import { useThreadMessenger } from "./useThreadMessenger";
++import { useSendItems } from "./useSendItems";
 +
 +export function HandOverButton({
 +  threadRef,
@@ -1625,36 +1669,12 @@ index 0000000000..0909efd9f3
 +  readonly onHandedOver?: () => void;
 +}) {
 +  const gt = useGT();
-+  const { cannotSend, send } = useThreadMessenger();
++  const { cannotSend, sendItems } = useSendItems();
 +  const reason = cannotSend(threadRef);
 +  const [first] = entries;
 +  if (first === undefined) return null;
 +  const many = entries.length > 1;
 +  const title = first.item.kind === "todo" ? plainText(first.item.todo.title) : "";
-+
-+  const handOver = () => {
-+    if (!useSortedReplyStore.getState().beginSend(threadRef)) return;
-+    const keys = entries.map(({ key }) => key);
-+    void send(threadRef, handOverMessage(entries))
-+      .then((sent) => {
-+        if (sent) {
-+          keepFocusNear();
-+          flushSync(() =>
-+            useSortedReplyStore.getState().handOver(threadRef, keys, new Date().toISOString()),
-+          );
-+          onHandedOver?.();
-+        }
-+        toastManager.add({
-+          type: sent ? "success" : "error",
-+          title: sent
-+            ? gt`Handed to the agent`
-+            : gt`Could not send. The task is still on your list.`,
-+          description: many ? gt`${{ count: entries.length }} tasks` : title,
-+          timeout: 5_000,
-+        });
-+      })
-+      .finally(() => useSortedReplyStore.getState().endSend(threadRef));
-+  };
 +
 +  return (
 +    <Button
@@ -1664,7 +1684,7 @@ index 0000000000..0909efd9f3
 +      disabled={reason !== null}
 +      title={reason ?? undefined}
 +      aria-label={many ? undefined : gt`Let the agent do it: ${{ title }}`}
-+      onClick={handOver}
++      onClick={() => sendItems(threadRef, entries, "handed-over", onHandedOver)}
 +    >
 +      <ForwardIcon aria-hidden="true" />
 +      {many ? <T>Let the agent do all</T> : <T>Let the agent do it</T>}
@@ -1947,10 +1967,10 @@ index 0000000000..206a847822
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.browser.test.tsx b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.browser.test.tsx
 new file mode 100644
-index 0000000000..b2d8d260e5
+index 0000000000..fcc574a1d1
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.browser.test.tsx
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,229 @@
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
 +import { userEvent } from "vite-plus/test/browser";
@@ -2116,6 +2136,41 @@ index 0000000000..b2d8d260e5
 +  }
 +});
 +
++it("switches back to a saved key with one click", async () => {
++  const openai = {
++    id: "openai",
++    name: "OpenAI",
++    kind: "openai-compatible" as const,
++    baseUrl: "https://api.openai.com/v1",
++    apiKey: "sk-proj-test",
++    models: ["gpt-6-luna"],
++  };
++  useSortedReplySettingsStore.setState({
++    providers: [DEFAULT_OLLAMA_PROVIDER, openai],
++    activeProviderId: DEFAULT_OLLAMA_PROVIDER.id,
++    activeModel: "gemma4:latest",
++  });
++  const realFetch = window.fetch;
++  const fetchMock = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
++    const url = input instanceof Request ? input.url : String(input);
++    if (/:(?:11434|1234)\//.test(url)) throw new TypeError("Failed to fetch");
++    return realFetch(input, init);
++  });
++  try {
++    await using screen = await render(<SorterSettingsPanel />);
++    await userEvent.click(screen.getByRole("button", { name: "Sort with OpenAI" }));
++
++    await expect.element(screen.getByText("gpt-6-luna with OpenAI")).toBeVisible();
++    await expect.element(screen.getByText("In use")).toBeVisible();
++    expect(useSortedReplySettingsStore.getState()).toMatchObject({
++      activeProviderId: "openai",
++      activeModel: "gpt-6-luna",
++    });
++  } finally {
++    fetchMock.mockRestore();
++  }
++});
++
 +it("sends queued items with Cmd/Ctrl+Enter when the composer is empty", async () => {
 +  resetStore();
 +  const reply = makeReply("m1");
@@ -2147,10 +2202,10 @@ index 0000000000..b2d8d260e5
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx
 new file mode 100644
-index 0000000000..256bbb3d91
+index 0000000000..9ddb03e68f
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx
-@@ -0,0 +1,1526 @@
+@@ -0,0 +1,1561 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { part, plural, T, useGT } from "gt-react";
 +import {
@@ -2220,6 +2275,7 @@ index 0000000000..256bbb3d91
 +import { useDeskShells } from "./deskShells";
 +import { useDeskStore } from "./deskStore";
 +import { useNeedsYouSheetStore, type DeskView } from "./needsYouStore";
++import { toggledAnswers } from "./replyChoices.logic";
 +import { plainText } from "./replyText.logic";
 +import type { SortedQuestion, SortedTodo } from "./sortedReply.logic";
 +import {
@@ -2236,6 +2292,7 @@ index 0000000000..256bbb3d91
 +import { useSorterProblemCopy } from "./sorterProblemCopy";
 +import { SorterSettingsPanel } from "./SorterSettingsPanel";
 +import { TaskPlanControls, useToday } from "./TaskPlanControls";
++import { useSendItems } from "./useSendItems";
 +import { useOpenThread, useThreadMessenger } from "./useThreadMessenger";
 +
 +type FilterKind = "all" | "questions" | "todos" | "ready";
@@ -2516,6 +2573,7 @@ index 0000000000..256bbb3d91
 +  const gt = useGT();
 +  const { ref: threadRef, title: threadTitle } = thread;
 +  const headingId = useId();
++  const ownAnswerId = useId();
 +  const [showSource, setShowSource] = useState(false);
 +  const { question } = entry.item;
 +  const answers = entry.state.answers ?? [];
@@ -2527,9 +2585,7 @@ index 0000000000..256bbb3d91
 +
 +  const toggleMultiple = (label: string) => {
 +    const store = useSortedReplyStore.getState();
-+    const next = answers.includes(label)
-+      ? answers.filter((item) => item !== label)
-+      : [...answers, label];
++    const next = toggledAnswers(answers, label);
 +    if (next.length === 0) store.unqueue(threadRef, entry.key);
 +    else store.answer(threadRef, entry.key, next);
 +  };
@@ -2635,6 +2691,11 @@ index 0000000000..256bbb3d91
 +      ) : null}
 +
 +      {question.options.length > 0 ? (
++        <p className="text-xs text-muted-foreground">
++          {question.mode === "multiple" ? <T>Tick all that apply</T> : <T>Pick one</T>}
++        </p>
++      ) : null}
++      {question.options.length > 0 ? (
 +        <div role="group" aria-labelledby={headingId} className="-mx-1.5 flex flex-col gap-0.5">
 +          {question.options.map((option) => {
 +            const pressed = answers.includes(option.label);
@@ -2688,9 +2749,22 @@ index 0000000000..256bbb3d91
 +        </div>
 +      ) : null}
 +
-+      <div className="flex flex-wrap items-center gap-1.5">
++      <div className="flex flex-wrap items-center gap-2">
++        {question.options.length > 0 ? (
++          <label
++            htmlFor={ownAnswerId}
++            className="-ms-1.5 -me-1 flex shrink-0 cursor-pointer items-center py-1.5 ps-2 pe-0.5"
++          >
++            {question.mode === "multiple" ? (
++              <CheckboxMark checked={customAnswers.length > 0} variant="contrast" />
++            ) : (
++              <DeckOptionRadio checked={customAnswers.length > 0} />
++            )}
++          </label>
++        ) : null}
 +        <div className="min-w-0 flex-1">
 +          <Input
++            id={ownAnswerId}
 +            size="sm"
 +            dir="auto"
 +            value={draft}
@@ -2698,7 +2772,9 @@ index 0000000000..256bbb3d91
 +              question.options.length > 0 ? gt`Your own answer` : plainText(question.question)
 +            }
 +            placeholder={
-+              question.options.length > 0 ? gt`Or write your own answer` : gt`Write your answer`
++              question.options.length > 0
++                ? gt`Something else: write it here`
++                : gt`Write your answer`
 +            }
 +            onChange={(event) =>
 +              useSortedReplyStore.getState().draftAnswer(threadRef, entry.key, event.target.value)
@@ -3299,6 +3375,7 @@ index 0000000000..256bbb3d91
 +  const gt = useGT();
 +  const openThread = useOpenThread();
 +  const { cannotSend, send } = useThreadMessenger();
++  const { sendItems } = useSendItems();
 +  const { view, readerKey, query, projectKey } = useNeedsYouSheetStore();
 +  const byThread = useSortedReplyStore((state) => state.byThread);
 +  const repliesByThread = useSortedReplyStore(
@@ -3392,7 +3469,7 @@ index 0000000000..256bbb3d91
 +      type: "info",
 +      title: gt`Dismissed`,
 +      description: summary,
-+      timeout: 5_000,
++      timeout: 8_000,
 +      actionProps: {
 +        children: gt`Undo`,
 +        onClick: () => {
@@ -3400,6 +3477,19 @@ index 0000000000..256bbb3d91
 +          useSortedReplyStore.getState().reopen(threadRef, item.key);
 +        },
 +      },
++      ...(cannotSend(threadRef) === null
++        ? {
++            data: {
++              secondaryActionProps: {
++                children: gt`Tell the agent`,
++                onClick: () => {
++                  toastManager.close(toastId);
++                  sendItems(threadRef, [item], "declined");
++                },
++              },
++            },
++          }
++        : {}),
 +    });
 +  };
 +
@@ -5642,10 +5732,10 @@ index 0000000000..ab98bcd83c
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/SortedReplyView.tsx b/apps/web/src/components/chat/sorted-reply/SortedReplyView.tsx
 new file mode 100644
-index 0000000000..d2b19d4536
+index 0000000000..7fa5fa3220
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SortedReplyView.tsx
-@@ -0,0 +1,1684 @@
+@@ -0,0 +1,1730 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { part, plural, T, useGT } from "gt-react";
 +import {
@@ -5685,12 +5775,14 @@ index 0000000000..d2b19d4536
 +import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 +import { BackgroundThreadContext } from "../backgroundThread";
 +import { findRevealRef, MarkdownFindContext } from "../markdownFindContext";
++import { DeclineButton } from "./DeclineButton";
 +import { DismissItemButton } from "./DismissItemButton";
 +import { HandOverButton } from "./HandOverButton";
 +import { InlineRichText } from "./InlineRichText";
 +import { ItemSource, QuestionBackground } from "./ItemBackground";
 +import { ItemCommands, LeftOverCommands } from "./ItemCommands";
 +import { ReplyStatusLine } from "./ReplyStatusLine";
++import { toggledAnswers } from "./replyChoices.logic";
 +import { plainText } from "./replyText.logic";
 +import {
 +  extractReplyHighlights,
@@ -5997,6 +6089,7 @@ index 0000000000..d2b19d4536
 +}
 +
 +function QuestionRow({
++  threadRef,
 +  renderMarkdown,
 +  entry,
 +  expanded,
@@ -6014,9 +6107,11 @@ index 0000000000..d2b19d4536
 +  onFinishMultiple,
 +  onDismiss,
 +  onReopen,
++  onDeclined,
 +  onJumpToMessage,
 +  onQuoteToChat,
 +}: {
++  readonly threadRef: ScopedThreadRef;
 +  readonly renderMarkdown: (text: string) => ReactNode;
 +  readonly entry: QuestionThreadItem;
 +  readonly expanded: boolean;
@@ -6034,11 +6129,13 @@ index 0000000000..d2b19d4536
 +  readonly onFinishMultiple: () => void;
 +  readonly onDismiss: () => void;
 +  readonly onReopen: () => void;
++  readonly onDeclined: () => void;
 +  readonly onJumpToMessage?: ((messageId: string, key?: string) => void) | undefined;
 +  readonly onQuoteToChat?: ((quote: string) => void) | undefined;
 +}) {
 +  const gt = useGT();
 +  const headingId = useId();
++  const ownAnswerId = useId();
 +  const [showSource, setShowSource] = useState(false);
 +  const { question } = entry.item;
 +  const askedAgain = entry.status === "asked-again";
@@ -6048,8 +6145,9 @@ index 0000000000..d2b19d4536
 +  const draftValue = entry.state.customDraft ?? customAnswerFallback(question, answers);
 +  const trimmedDraft = draftValue.trim();
 +  const draftIncluded = question.mode === "multiple" && answers.includes(trimmedDraft);
++  const ownAnswerChosen = customAnswerFallback(question, answers) !== "";
 +
-+  if (status === "sent") {
++  if (status === "sent" && !entry.state.declined) {
 +    return (
 +      <div
 +        data-sorted-question-key={entry.key}
@@ -6089,11 +6187,11 @@ index 0000000000..d2b19d4536
 +    );
 +  }
 +
-+  if (status === "dismissed") {
++  if (status === "dismissed" || entry.state.declined) {
 +    return (
 +      <div
 +        data-sorted-question-key={entry.key}
-+        data-sorted-item-status="dismissed"
++        data-sorted-item-status={entry.state.declined ? "declined" : "dismissed"}
 +        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-border/70 px-4 py-2.5 first:border-t-0"
 +      >
 +        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -6104,7 +6202,11 @@ index 0000000000..d2b19d4536
 +            <InlineRichText text={question.question} />
 +          </span>
 +          <span className="text-xs text-muted-foreground">
-+            <T>No longer needed</T>
++            {entry.state.declined ? (
++              <T>Not needed, and the agent knows</T>
++            ) : (
++              <T>No longer needed</T>
++            )}
 +          </span>
 +          {askedAgain ? (
 +            <AskedAgainTag
@@ -6115,7 +6217,10 @@ index 0000000000..d2b19d4536
 +          ) : null}
 +        </div>
 +        {!readOnly ? (
-+          <div className="shrink-0">
++          <div className="flex shrink-0 flex-wrap items-center gap-1 pointer-coarse:gap-2.5">
++            {entry.state.declined ? null : (
++              <DeclineButton threadRef={threadRef} entry={entry} onDeclined={onDeclined} />
++            )}
 +            <Button size="xs" variant="ghost-muted" data-sorted-reopen="true" onClick={onReopen}>
 +              {gt({ context: "verb, reopen a dismissed or settled item" })`Reopen`}
 +            </Button>
@@ -6263,6 +6368,11 @@ index 0000000000..d2b19d4536
 +      {showSource ? <ItemSource quote={question.quote} renderMarkdown={renderMarkdown} /> : null}
 +
 +      {question.options.length > 0 ? (
++        <p className="text-xs text-muted-foreground">
++          {question.mode === "multiple" ? <T>Tick all that apply</T> : <T>Pick one</T>}
++        </p>
++      ) : null}
++      {question.options.length > 0 ? (
 +        <div role="group" aria-labelledby={headingId} className="-mx-2 flex flex-col gap-0.5">
 +          {question.options.map((option, index) => {
 +            const pressed = answers.includes(option.label);
@@ -6327,8 +6437,21 @@ index 0000000000..d2b19d4536
 +      ) : null}
 +
 +      <div className="flex flex-wrap items-center gap-2 pt-0.5">
++        {question.options.length > 0 ? (
++          <label
++            htmlFor={ownAnswerId}
++            className="-ms-2 -me-1.5 flex shrink-0 cursor-pointer items-center py-1.5 ps-2 pe-1"
++          >
++            {question.mode === "multiple" ? (
++              <CheckboxMark checked={ownAnswerChosen} variant="contrast" />
++            ) : (
++              <OptionRadio checked={ownAnswerChosen} />
++            )}
++          </label>
++        ) : null}
 +        <div className="min-w-40 flex-1">
 +          <Input
++            id={ownAnswerId}
 +            size="sm"
 +            dir="auto"
 +            value={draftValue}
@@ -6336,7 +6459,9 @@ index 0000000000..d2b19d4536
 +              question.options.length > 0 ? gt`Your own answer` : plainText(question.question)
 +            }
 +            placeholder={
-+              question.options.length > 0 ? gt`Or write your own answer` : gt`Write your answer`
++              question.options.length > 0
++                ? gt`Something else: write it here`
++                : gt`Write your answer`
 +            }
 +            onChange={(event) => onDraftChange(event.target.value)}
 +            onBlur={() => {
@@ -6460,7 +6585,7 @@ index 0000000000..d2b19d4536
 +    );
 +  }
 +
-+  if (status === "sent") {
++  if (status === "sent" && !entry.state.declined) {
 +    return (
 +      <div
 +        data-sorted-todo-key={entry.key}
@@ -6513,11 +6638,11 @@ index 0000000000..d2b19d4536
 +    );
 +  }
 +
-+  if (status === "dismissed") {
++  if (status === "dismissed" || entry.state.declined) {
 +    return (
 +      <div
 +        data-sorted-todo-key={entry.key}
-+        data-sorted-item-status="dismissed"
++        data-sorted-item-status={entry.state.declined ? "declined" : "dismissed"}
 +        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-2"
 +      >
 +        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -6528,7 +6653,11 @@ index 0000000000..d2b19d4536
 +            <InlineRichText text={todo.title} />
 +          </span>
 +          <span className="text-xs text-muted-foreground">
-+            <T>No longer needed</T>
++            {entry.state.declined ? (
++              <T>Not needed, and the agent knows</T>
++            ) : (
++              <T>No longer needed</T>
++            )}
 +          </span>
 +          {askedAgain ? (
 +            <AskedAgainTag
@@ -6539,7 +6668,10 @@ index 0000000000..d2b19d4536
 +          ) : null}
 +        </div>
 +        {!readOnly ? (
-+          <div className="shrink-0">
++          <div className="flex shrink-0 flex-wrap items-center gap-1 pointer-coarse:gap-2.5">
++            {entry.state.declined ? null : (
++              <DeclineButton threadRef={threadRef} entry={entry} onDeclined={onHandedOver} />
++            )}
 +            <Button size="xs" variant="ghost-muted" data-sorted-reopen="true" onClick={onReopen}>
 +              {gt({ context: "verb, reopen a dismissed or settled item" })`Reopen`}
 +            </Button>
@@ -6912,9 +7044,7 @@ index 0000000000..d2b19d4536
 +
 +  const handleToggleMultiple = (entry: QuestionThreadItem, optionLabel: string) => {
 +    const current = entry.state.answers ?? [];
-+    const next = current.includes(optionLabel)
-+      ? current.filter((value) => value !== optionLabel)
-+      : [...current, optionLabel];
++    const next = toggledAnswers(current, optionLabel);
 +    const store = useSortedReplyStore.getState();
 +    setOpenQuestionKey(entry.key);
 +    if (next.length === 0) {
@@ -7182,6 +7312,7 @@ index 0000000000..d2b19d4536
 +                  const isExpanded = activeQuestionKey === entry.key;
 +                  return (
 +                    <QuestionRow
++                      threadRef={threadRef}
 +                      key={entry.key}
 +                      renderMarkdown={renderMarkdown}
 +                      entry={entry}
@@ -7204,6 +7335,11 @@ index 0000000000..d2b19d4536
 +                      onFinishMultiple={() => handleFinishMultiple(entry.key)}
 +                      onDismiss={() => handleDismissQuestion(entry.key)}
 +                      onReopen={() => handleReopenQuestion(entry.key)}
++                      onDeclined={() =>
++                        ensureFocusNotDropped(
++                          `[data-sorted-question-key="${escapeSelectorValue(entry.key)}"] [data-sorted-reopen="true"]`,
++                        )
++                      }
 +                      onJumpToMessage={onJumpToMessage}
 +                      onQuoteToChat={onQuoteToChat}
 +                    />
@@ -7332,10 +7468,10 @@ index 0000000000..d2b19d4536
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/SorterKeySetup.tsx b/apps/web/src/components/chat/sorted-reply/SorterKeySetup.tsx
 new file mode 100644
-index 0000000000..ceaabbd317
+index 0000000000..d5e3aad918
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SorterKeySetup.tsx
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,299 @@
 +import { T, useGT } from "gt-react";
 +import { ExternalLinkIcon, EyeIcon, EyeOffIcon } from "lucide-react";
 +import { useId, useState } from "react";
@@ -7441,7 +7577,13 @@ index 0000000000..ceaabbd317
 +  const gt = useGT();
 +  const keyId = useId();
 +  const providers = useSortedReplySettingsStore((state) => state.providers);
-+  const [serviceId, setServiceId] = useState<string | null>(null);
++  const [serviceId, setServiceId] = useState<string | null>(
++    () =>
++      providers
++        .filter((entry) => entry.apiKey !== "")
++        .map((entry) => serviceForUrl(entry.baseUrl)?.id)
++        .findLast((id) => id !== undefined) ?? null,
++  );
 +  const [serviceDetected, setServiceDetected] = useState(false);
 +  const [typedKey, setTypedKey] = useState("");
 +  const { state, connect, reset, connecting } = useConnect();
@@ -8035,10 +8177,10 @@ index 0000000000..2b8b5a755b
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/SorterSettingsPanel.tsx b/apps/web/src/components/chat/sorted-reply/SorterSettingsPanel.tsx
 new file mode 100644
-index 0000000000..55237dfaba
+index 0000000000..79254f75ea
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SorterSettingsPanel.tsx
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,368 @@
 +import { part, plural, T, useGT } from "gt-react";
 +import {
 +  CheckCircle2Icon,
@@ -8054,8 +8196,8 @@ index 0000000000..55237dfaba
 +import { Button } from "../../ui/button";
 +import { Spinner } from "../../ui/spinner";
 +import { useNeedsYouSheetStore } from "./needsYouStore";
-+import { automaticLocalModel, isCloudModelName } from "./sorterCatalogue";
-+import { needsSetup, useSorterHealthStore } from "./sorterHealth";
++import { automaticLocalModel, isCloudModelName, serviceForUrl } from "./sorterCatalogue";
++import { needsSetup, setSorterProblem, useSorterHealthStore } from "./sorterHealth";
 +import { KeySetup, ServerSetup } from "./SorterKeySetup";
 +import {
 +  LM_STUDIO_PROVIDER,
@@ -8065,10 +8207,12 @@ index 0000000000..55237dfaba
 +} from "./SorterLocalSetup";
 +import { checkSorter } from "./sorterMonitor";
 +import { serverName } from "./sorterProblemCopy";
++import { sortWaitingReplies } from "./sortNewReply";
 +import {
 +  DEFAULT_OLLAMA_PROVIDER,
 +  resolveActiveSorterProfile,
 +  useSortedReplySettingsStore,
++  type SorterProviderProfile,
 +} from "./sortedReplySettings";
 +import { DestinationNote, SorterProblemNote, TryoutResult, useTryout } from "./SorterTryout";
 +
@@ -8231,12 +8375,69 @@ index 0000000000..55237dfaba
 +  );
 +}
 +
++function SavedKeyRow({
++  profile,
++  active,
++  onChooseModel,
++}: {
++  readonly profile: SorterProviderProfile;
++  readonly active: boolean;
++  readonly onChooseModel: () => void;
++}) {
++  const gt = useGT();
++  const name = serverName(profile);
++  const model = profile.models.at(0);
++  const switchTo = () => {
++    if (model === undefined) {
++      onChooseModel();
++      return;
++    }
++    useSortedReplySettingsStore.getState().connect(profile, model);
++    useSorterHealthStore.setState({ lastSort: null });
++    setSorterProblem(null);
++    sortWaitingReplies();
++  };
++  return (
++    <div className="flex items-center justify-between gap-2 text-sm">
++      <div className="min-w-0">
++        <p className="truncate text-foreground">{name}</p>
++        {model === undefined ? null : (
++          <p className="truncate text-xs text-muted-foreground">{model}</p>
++        )}
++      </div>
++      <div className="flex shrink-0 items-center gap-1.5">
++        {active ? (
++          <Badge variant="success" size="sm">
++            <T>In use</T>
++          </Badge>
++        ) : (
++          <Button
++            size="xs"
++            variant="outline"
++            aria-label={gt`Sort with ${{ name }}`}
++            onClick={switchTo}
++          >
++            <T>Use</T>
++          </Button>
++        )}
++        <Button
++          size="xs"
++          variant="ghost-muted"
++          aria-label={gt`Remove key: ${{ name }}`}
++          onClick={() => useSortedReplySettingsStore.getState().removeProvider(profile.id)}
++        >
++          <T>Remove key</T>
++        </Button>
++      </div>
++    </div>
++  );
++}
++
 +export function SorterSettingsPanel() {
 +  const gt = useGT();
 +  const activeProviderId = useSortedReplySettingsStore((state) => state.activeProviderId);
 +  const activeModel = useSortedReplySettingsStore((state) => state.activeModel);
 +  const providers = useSortedReplySettingsStore((state) => state.providers);
-+  const removeProvider = useSortedReplySettingsStore((state) => state.removeProvider);
 +  const problem = useSorterHealthStore((state) => state.problem);
 +  const savedOllama =
 +    providers.find((entry) => entry.id === DEFAULT_OLLAMA_PROVIDER.id) ?? DEFAULT_OLLAMA_PROVIDER;
@@ -8320,17 +8521,19 @@ index 0000000000..55237dfaba
 +        </div>
 +      </section>
 +      {savedKeys.length > 0 ? (
-+        <section className="flex flex-col gap-1">
++        <section className="flex flex-col gap-2">
 +          <h3 className="text-sm font-medium text-foreground">
 +            <T>Saved keys</T>
 +          </h3>
 +          {savedKeys.map((entry) => (
-+            <div key={entry.id} className="flex items-center justify-between gap-2 text-sm">
-+              <span className="min-w-0 truncate text-muted-foreground">{serverName(entry)}</span>
-+              <Button size="xs" variant="ghost-muted" onClick={() => removeProvider(entry.id)}>
-+                <T>Remove key</T>
-+              </Button>
-+            </div>
++            <SavedKeyRow
++              key={entry.id}
++              profile={entry}
++              active={entry.id === activeProviderId}
++              onChooseModel={() =>
++                setOpened(serviceForUrl(entry.baseUrl) === null ? "server" : "key")
++              }
++            />
 +          ))}
 +        </section>
 +      ) : null}
@@ -9495,10 +9698,10 @@ index 0000000000..57217859bb
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/desk.logic.ts b/apps/web/src/components/chat/sorted-reply/desk.logic.ts
 new file mode 100644
-index 0000000000..006f375b84
+index 0000000000..e3fc52eae1
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/desk.logic.ts
-@@ -0,0 +1,394 @@
+@@ -0,0 +1,397 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import type { OwnTask, ReadingPlace } from "./deskStore";
 +import { plainText } from "./replyText.logic";
@@ -9581,6 +9784,7 @@ index 0000000000..006f375b84
 +    | "answered"
 +    | "done"
 +    | "handed-over"
++    | "declined"
 +    | "dismissed"
 +    | "left"
 +    | "closed"
@@ -9846,11 +10050,13 @@ index 0000000000..006f375b84
 +    title,
 +    outcome:
 +      status === "sent"
-+        ? item.kind === "question"
-+          ? "answered"
-+          : state.handedOver
-+            ? "handed-over"
-+            : "done"
++        ? state.declined
++          ? "declined"
++          : item.kind === "question"
++            ? "answered"
++            : state.handedOver
++              ? "handed-over"
++              : "done"
 +        : status === "settled"
 +          ? "settled"
 +          : state.leftAlone
@@ -10382,14 +10588,14 @@ index 0000000000..3318b04856
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/handOver.logic.test.ts b/apps/web/src/components/chat/sorted-reply/handOver.logic.test.ts
 new file mode 100644
-index 0000000000..c4ec690b6f
+index 0000000000..f6fdbc9f93
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/handOver.logic.test.ts
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,100 @@
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { describe, expect, it } from "vite-plus/test";
 +import { doneEntry, type DeskThread } from "./desk.logic";
-+import { handOverMessage } from "./handOver.logic";
++import { declineMessage, handOverMessage } from "./handOver.logic";
 +import {
 +  queuedItemsMessage,
 +  reopenedItemState,
@@ -10464,12 +10670,34 @@ index 0000000000..c4ec690b6f
 +    expect(threadOpenCounts(reopened).todos).toBe(2);
 +  });
 +});
++
++describe("a task that the person will not do", () => {
++  const DECLINED: ItemState = { declined: true, sentAt: "2026-12-23T13:00:00.000Z" };
++
++  it("tells the agent so, and never says that it is done", () => {
++    const [first] = threadItems(thread(), "later");
++    const message = declineMessage([first!]);
++    expect(message).toContain(
++      "I am not going to do this:\n\n- Run db:push\n  > Please run db:push.",
++    );
++    expect(message).not.toContain("Done");
++  });
++
++  it("closes the task as declined, and a reopened task is an open task again", () => {
++    const declined = thread({ "m:a": DECLINED });
++    const [entry] = threadItems(declined, "m");
++    expect(doneEntry(DESK_THREAD, entry!)?.outcome).toBe("declined");
++    expect(threadOpenCounts(declined).todos).toBe(1);
++    const reopened = thread({ "m:a": reopenedItemState(DECLINED, "2026-12-23T14:00:00.000Z") });
++    expect(threadOpenCounts(reopened).todos).toBe(2);
++  });
++});
 diff --git a/apps/web/src/components/chat/sorted-reply/handOver.logic.ts b/apps/web/src/components/chat/sorted-reply/handOver.logic.ts
 new file mode 100644
-index 0000000000..da35c2c8e4
+index 0000000000..9c4cdf3603
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/handOver.logic.ts
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,36 @@
 +import { plainText } from "./replyText.logic";
 +import type { ThreadItem } from "./sortedReplyItems.logic";
 +
@@ -10477,6 +10705,22 @@ index 0000000000..da35c2c8e4
 +  if (item.kind !== "todo") return "";
 +  const source = late ? `\n${item.todo.quote.replace(/^/gm, "  > ")}` : "";
 +  return `- ${plainText(item.todo.title)}${source}`;
++}
++
++export function declineMessage(entries: ReadonlyArray<ThreadItem>): string {
++  return entries
++    .map(({ item, late }) => {
++      const todo = item.kind === "todo";
++      const { quote } = todo ? item.todo : item.question;
++      const source = late ? `\n${quote.replace(/^/gm, "  > ")}` : "";
++      const line = `- ${plainText(todo ? item.todo.title : item.question.question)}${source}`;
++      return todo
++        ? // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
++          `I am not going to do this:\n\n${line}\n\nPlan without it and do not ask me again. If something depends on it, tell me what.`
++        : // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
++          `I am not going to answer this question:\n\n${line}\n\nDo not wait for an answer and do not ask me again. If something depends on it, tell me what you will do instead.`;
++    })
++    .join("\n\n");
 +}
 +
 +export function handOverMessage(entries: ReadonlyArray<ThreadItem>): string {
@@ -10661,12 +10905,300 @@ index 0000000000..edd16dff11
 +    });
 +  },
 +};
+diff --git a/apps/web/src/components/chat/sorted-reply/replyChoices.logic.test.ts b/apps/web/src/components/chat/sorted-reply/replyChoices.logic.test.ts
+new file mode 100644
+index 0000000000..fb092ec91c
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/replyChoices.logic.test.ts
+@@ -0,0 +1,84 @@
++import { expect, it } from "vite-plus/test";
++import { answerMode, toggledAnswers, withBothAnswers, withEveryChoice } from "./replyChoices.logic";
++
++const options = (...labels: ReadonlyArray<string>) =>
++  labels.map((label) => ({ label, detail: "", recommended: false }));
++const mode = (quote: string, labels: ReadonlyArray<string>, asked: "single" | "multiple") =>
++  answerMode({ question: quote, quote, mode: asked }, options(...labels), "");
++
++it.each([
++  ["Do you want me to fix the login page?", ["Yes", "No"]],
++  ["Should I publish the video?", ["Publish the 4K file", "Do not publish"]],
++  ["Is the radiator hot all over?", ["Cooler or partly cold", "Just as hot"]],
++  ["Which address receives your mail?", ["a@acme.dev", "b@acme.dev"]],
++  ["Tell me which option you want:", ["Submit now", "Hold it", "Test it"]],
++  ["Should I restart the run, or keep the old model?", ["Restart the run", "Keep the old model"]],
++  ["Should I finish 0.6 first, or set up a test machine instead?", ["Finish 0.6", "Set up"]],
++  ["Should I reopen the item or fix the faults?", ["Reopen it", "Fix them", "Both"]],
++  ["Build phase 1, or phases 1 and 2?", ["Phase 1", "Phases 1 and 2"]],
++])("never lets two answers that exclude each other be ticked: %s", (quote, labels) => {
++  expect(mode(quote, labels, "multiple")).toBe("single");
++});
++
++it.each([
++  ["Do you want me to handle any of those four now?", ["The guide", "The servers"], "single"],
++  ["Should I watch the checks, or also connect the PDFs?", ["Watch", "Connect"], "single"],
++  ["Say if you want the tests, the guide or the icon.", ["Tests", "Guide", "Icon"], "multiple"],
++  ["Which environments should get the fix?", ["Staging", "Canary"], "multiple"],
++  ["Should I run either of these: the notes or the guide?", ["Notes", "Guide"], "multiple"],
++  ["Which optional follow-ups should I run?", ["Notes", "Clean up"], "multiple"],
++] as const)("lets separate pieces of work be ticked together: %s", (quote, labels, asked) => {
++  expect(mode(quote, labels, asked)).toBe("multiple");
++});
++
++it("always offers both Yes and No", () => {
++  const labels = (...given: ReadonlyArray<string>) =>
++    withBothAnswers("Did the dishwasher run?", options(...given)).map(({ label }) => label);
++  expect(labels("Yes", "Not sure")).toEqual(["Yes", "No", "Not sure"]);
++  expect(labels("No, make a new one")).toEqual(["Yes", "No, make a new one"]);
++  expect(labels()).toEqual(["Yes", "No"]);
++});
++
++it("offers every place to stop in a plan, and leaves other questions alone", () => {
++  const plan = [1, 2, 3, 4, 5].map((phase) => `**Phase ${phase}:** work.`).join("\n");
++  const labels = (...given: ReadonlyArray<string>) =>
++    withEveryChoice("How far should I go?", options(...given), plan).map(({ label }) => label);
++  expect(labels("Build phase 1 and stop", "Build phases 1 and 2")).toEqual([
++    "Build phase 1 and stop",
++    "Build phases 1 and 2",
++    "Phases 1 to 3",
++    "Phases 1 to 4",
++    "All 5 phases",
++  ]);
++  expect(labels("Phase 1", "Phases 1 to 4", "All 5 phases")).toEqual([
++    "Phase 1",
++    "Phases 1 to 4",
++    "All 5 phases",
++  ]);
++  expect(labels("Phase 1", "All of it", "Phases 1 to 4").at(-1)).toBe("All of it");
++  expect(labels("Phase 1 first", "Run phases 1 and 2 together", "Wait")).toHaveLength(3);
++  expect(labels("Phase 1 first", "Phase 2 first")).toHaveLength(2);
++  expect(
++    withEveryChoice("Should I start with phase 1?", options("Yes", "No"), plan).at(-1)?.label,
++  ).toBe("Yes, all 5 phases");
++  expect(withEveryChoice("Should I merge it?", options("Yes", "No"), plan)).toHaveLength(2);
++});
++
++it("keeps an answer that stands alone apart from the others", () => {
++  expect(toggledAnswers(["Guide", "Icon"], "None of them")).toEqual(["None of them"]);
++  expect(toggledAnswers(["None of them"], "Guide")).toEqual(["Guide"]);
++  expect(toggledAnswers(["Guide", "Icon"], "Icon")).toEqual(["Guide"]);
++});
++
++it("offers the whole list when the agent asks what comes first", () => {
++  const faults =
++    "1. **Sign-in loop:** two accounts.\n2. **Slow report:** 40 s.\n3. **Blurry icon:** big.";
++  const labels = (question: string, ...given: ReadonlyArray<string>) =>
++    withEveryChoice(question, options(...given), faults).map(({ label }) => label);
++  expect(labels("Which should I fix first?", "Fix the sign-in loop first", "Slow report")).toEqual([
++    "Fix the sign-in loop first",
++    "Slow report",
++    "Blurry icon",
++  ]);
++  expect(labels("Which one did you see?", "Sign-in loop", "Slow report")).toHaveLength(2);
++});
+diff --git a/apps/web/src/components/chat/sorted-reply/replyChoices.logic.ts b/apps/web/src/components/chat/sorted-reply/replyChoices.logic.ts
+new file mode 100644
+index 0000000000..7efc77f5a5
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/replyChoices.logic.ts
+@@ -0,0 +1,192 @@
++import type { SortedOption, SortedQuestion } from "./sortedReply.logic";
++import { asksForFact, comparable, plainText } from "./replyText.logic";
++
++type Mode = SortedQuestion["mode"];
++
++const yesOrNo =
++  /^(?:should|shall|can|could|may|do|does|did|is|are|was|were|has|have|will|would|want|ok|okay)\b(?!.*\bor\b)/i;
++const YES = /^yes\b/i;
++const NO = /^no\b/i;
++const UNSURE = /^(?:not sure|unsure|maybe|(?:I )?(?:don['’]t|do not) know)\b/i;
++const STANDS_ALONE =
++  /^(?:yes|no|none|neither|nothing|both|everything|all(?: of (?:them|these|those))?|no action|not now|don['’]t|do not)\b/i;
++const WHICH =
++  /\bwhich (?!of\b)((?:[\w-]+ )+?)(?:should|shall|do|does|would|will|can|is|are|has|have|you|I|receives?)\b/gi;
++const allowsSeveral =
++  /\b(?:more than one|several|any of|all that|as many|and\/or|or also)\b|\bwhich of (?:these|those|them|the)\b/i;
++const rulesOut =
++  /\binstead\b|\brather than\b|\beither\b(?! of\b).*\bor\b|\bfirst\b.*\bor\b|\bor\b.*\bfirst\b|\bor (?:(?:should|shall) I |(?:do|would) you (?:want|like) (?:me )?to |just |only )?(?:keep|leave|hold|wait|stay|stop|skip)\b/i;
++const picksAWay = /^how\b/i;
++const startsStep = /\b(?:start|begin|go ahead)\b/i;
++const LISTED = /^\s*\d{1,2}[.)]\s+(?:\*\*([^*\n]{3,60})\*\*|([^:.\n]{3,60})[:.])/gm;
++const OFFERS_ALL = /^(?:yes,? )?(?:all|everything)\b/i;
++const BOTH = /^both\b/i;
++const MAX_OPTIONS = 8;
++const STEPS =
++  /\b(phase|step|stage|part|milestone|slice)s?\s+(\d{1,2})((?:\s*(?:,|and|&|to|through|-|–)\s*(?:(?:phase|step|stage|part|milestone|slice)s?\s+)?\d{1,2})*)/i;
++const YES_NO: ReadonlyArray<SortedOption> = [
++  // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
++  { label: "Yes", detail: "", recommended: false },
++  // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
++  { label: "No", detail: "", recommended: false },
++];
++
++function isYesOrNo(question: string): boolean {
++  return yesOrNo.test(question);
++}
++
++export function standsAlone(label: string): boolean {
++  return STANDS_ALONE.test(plainText(label));
++}
++
++export function withBothAnswers(
++  question: string,
++  options: ReadonlyArray<SortedOption>,
++): ReadonlyArray<SortedOption> {
++  if (!isYesOrNo(question)) return options;
++  const clear = options.filter(({ label }) => !UNSURE.test(plainText(label)));
++  if (clear.length === 0) return YES_NO;
++  if (clear.length > 1) return options;
++  const [only] = clear;
++  const unsure = options.filter((option) => option !== only);
++  const label = plainText(only!.label);
++  if (YES.test(label)) return [only!, YES_NO[1]!, ...unsure];
++  return NO.test(label) ? [YES_NO[0]!, only!, ...unsure] : YES_NO;
++}
++
++function asksForOne(words: string): boolean {
++  if (/\bwhich one\b/i.test(words)) return true;
++  return [...words.matchAll(WHICH)].some((match) => /(?:[^s\W]|ss)$/i.test(match[1]!.trim()));
++}
++
++interface StepRange {
++  readonly noun: string;
++  readonly first: number;
++  readonly last: number;
++}
++
++function stepRange(label: string): StepRange | null {
++  const match = STEPS.exec(plainText(label));
++  if (match === null) return null;
++  const first = Number(match[2]);
++  const later = (match[3]!.match(/\d+/g) ?? []).map(Number);
++  return { noun: match[1]!.toLowerCase(), first, last: Math.max(first, ...later) };
++}
++
++function stoppingPoints(options: ReadonlyArray<SortedOption>): StepRange | null {
++  const ranges = options
++    .filter(({ label }) => !standsAlone(label))
++    .map(({ label }) => stepRange(label));
++  const [start] = ranges;
++  if (start === null || start === undefined || ranges.length < 2) return null;
++  const sameStart = ranges.every(
++    (range) => range !== null && range.noun === start.noun && range.first === start.first,
++  );
++  const ends = ranges.map((range) => range?.last ?? 0);
++  return sameStart && new Set(ends).size === ends.length
++    ? { ...start, last: Math.max(...ends) }
++    : null;
++}
++
++function lastStep({ noun, last }: StepRange, reply: string): number {
++  const named = new Set(
++    [...reply.matchAll(new RegExp(`\\b${noun}s?\\s+(\\d{1,2})\\b`, "gi"))].map((match) =>
++      Number(match[1]),
++    ),
++  );
++  let end = last;
++  while (named.has(end + 1)) end += 1;
++  return end;
++}
++
++function added(label: string): SortedOption {
++  return { label, detail: "", recommended: false };
++}
++
++function restOfList(
++  question: string,
++  options: ReadonlyArray<SortedOption>,
++  reply: string,
++): ReadonlyArray<SortedOption> {
++  if (options.length < 2 || !/\bfirst\b/i.test(question)) return [];
++  const titles = [...reply.matchAll(LISTED)].map((match) =>
++    (match[1] ?? match[2]!).replace(/[:.]$/, "").trim(),
++  );
++  const chosen = options.map(({ label }) => {
++    const words = comparable(label);
++    return titles.findIndex((title) => words.includes(comparable(title)));
++  });
++  const known = new Set(chosen);
++  if (known.has(-1) || known.size !== options.length || titles.length > MAX_OPTIONS) return [];
++  return titles.filter((_, index) => !known.has(index)).map(added);
++}
++
++export function withEveryChoice(
++  question: string,
++  options: ReadonlyArray<SortedOption>,
++  reply: string,
++): ReadonlyArray<SortedOption> {
++  const all = options.find(({ label }) => OFFERS_ALL.test(plainText(label)));
++  if (isYesOrNo(question)) {
++    if (all !== undefined) return options;
++    const start = startsStep.test(question) ? stepRange(question) : null;
++    const end = start === null ? 0 : lastStep(start, reply);
++    if (start === null || end === start.last || !options.every(({ label }) => standsAlone(label))) {
++      return options;
++    }
++    return [...options, added(`Yes, all ${end - start.first + 1} ${start.noun}s`)];
++  }
++  const shown = stoppingPoints(options);
++  if (shown === null) return [...options, ...restOfList(question, options, reply)];
++  const { noun, first, last } = shown;
++  const end = lastStep(shown, reply);
++  if (end === last) return options;
++  const title = noun.charAt(0).toUpperCase() + noun.slice(1);
++  const between = Array.from({ length: end - last - 1 }, (_, index) =>
++    added(`${title}s ${first} to ${last + index + 1}`),
++  );
++  const fits = options.length + between.length < MAX_OPTIONS;
++  return [
++    ...options.filter((option) => option !== all),
++    ...(fits ? between : []),
++    all ?? added(`All ${end - first + 1} ${noun}s`),
++  ];
++}
++
++export function answerMode(
++  { question, quote, mode }: Pick<SortedQuestion, "question" | "quote" | "mode">,
++  options: ReadonlyArray<SortedOption>,
++  around: string,
++): Mode {
++  if (options.length === 0) return "text";
++  const asked = plainText(question);
++  const words = `${plainText(quote)}\n${asked}`;
++  const separate = options.filter(({ label }) => !standsAlone(label));
++  if (separate.length < 2 || options.some(({ label }) => BOTH.test(plainText(label)))) {
++    return "single";
++  }
++  if (stoppingPoints(options) !== null) return "single";
++  if (allowsSeveral.test(plainText(quote))) return "multiple";
++  if (mode !== "multiple") return "single";
++  const onlyOne =
++    asksForFact.test(asked) || picksAWay.test(asked) || asksForOne(words) || rulesOut.test(words);
++  return onlyOne && !allowsSeveral.test(plainText(around)) ? "single" : "multiple";
++}
++
++export function withFairChoices(question: SortedQuestion): SortedQuestion {
++  if (question.options.length === 0) return question;
++  const options = withBothAnswers(plainText(question.question), question.options);
++  const mode = answerMode(question, options, question.background ?? "");
++  return options.length === question.options.length && mode === question.mode
++    ? question
++    : { ...question, options, mode };
++}
++
++export function toggledAnswers(
++  answers: ReadonlyArray<string>,
++  label: string,
++): ReadonlyArray<string> {
++  if (answers.includes(label)) return answers.filter((answer) => answer !== label);
++  if (standsAlone(label)) return [label];
++  return [...answers.filter((answer) => !standsAlone(answer)), label];
++}
 diff --git a/apps/web/src/components/chat/sorted-reply/replyCommands.logic.test.ts b/apps/web/src/components/chat/sorted-reply/replyCommands.logic.test.ts
 new file mode 100644
-index 0000000000..0fdd8163f4
+index 0000000000..c228096c03
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/replyCommands.logic.test.ts
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,168 @@
 +import { describe, expect, it } from "vite-plus/test";
 +import { plainText } from "./replyText.logic";
 +import { replyParts, sortedReplyFromModel } from "./sortedReply.logic";
@@ -10723,12 +11255,16 @@ index 0000000000..0fdd8163f4
 +bun run check
 +\`\`\``;
 +
-+function sorted(text: string, todos: ReadonlyArray<Record<string, unknown>>) {
++function sorted(
++  text: string,
++  todos: ReadonlyArray<Record<string, unknown>>,
++  questions: ReadonlyArray<Record<string, unknown>> = [],
++) {
 +  const result = sortedReplyFromModel(
 +    replyParts(text)!,
 +    JSON.stringify({
 +      lead: [0],
-+      questions: [],
++      questions,
 +      todos: todos.map((todo) => ({ detail: "", ...todo })),
 +      sections: [],
 +    }),
@@ -10810,13 +11346,33 @@ index 0000000000..0fdd8163f4
 +    expect(todos[0]!.commands).toEqual(["```bash\ngit pull\n```"]);
 +    expect(sections).toEqual([]);
 +  });
++
++  it("does not give a question the command of the task below it", () => {
++    const text =
++      "Sign-in works.\n\nShould I merge the accounts? Merging is safest.\n\nPlease run this on your Mac:\n\n```bash\nfastlane beta\n```";
++    const { questions, todos } = sorted(
++      text,
++      [{ title: "Build the app", quote: "Please run this on your Mac:" }],
++      [
++        {
++          question: "Should I merge the accounts?",
++          quote: "Should I merge the accounts?",
++          context: "",
++          mode: "single",
++          options: [],
++        },
++      ],
++    );
++    expect(questions[0]!.commands).toBeUndefined();
++    expect(todos[0]!.commands).toEqual(["```bash\nfastlane beta\n```"]);
++  });
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/replyCommands.logic.ts b/apps/web/src/components/chat/sorted-reply/replyCommands.logic.ts
 new file mode 100644
-index 0000000000..a2095109c6
+index 0000000000..b2e74eccb7
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/replyCommands.logic.ts
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,295 @@
 +import { CODE_SPAN, codeSpanText, comparable, FENCE, plainText } from "./replyText.logic";
 +
 +export interface ReplyCommand {
@@ -10982,9 +11538,13 @@ index 0000000000..a2095109c6
 +  readonly leftOver: (used: ReadonlySet<number>) => ReadonlyArray<ReplyCommand>;
 +}
 +
-+export function findCommands(parts: ReadonlyArray<string>): CommandFinder {
++export function findCommands(
++  parts: ReadonlyArray<string>,
++  itemQuotes: ReadonlyArray<string> = [],
++): CommandFinder {
 +  const segments = segmentsOf(parts);
 +  const texts = segments.map(({ raw }) => comparable(raw));
++  const startsAnItem = new Set(itemQuotes.map((quote) => locate(texts, quote)?.[0]));
 +  const isFence = (index: number) =>
 +    segments[index] !== undefined && segments[index].fence !== null;
 +
@@ -10997,7 +11557,8 @@ index 0000000000..a2095109c6
 +    let index = last + 1;
 +    const leadsToFence = (at: number) => /:\**$/.test(segments[at]!.raw.trim()) && isFence(at + 1);
 +    if (found.length === 0 && !isFence(index) && index < segments.length) {
-+      if (!LIST_ITEM.test(segments[index]!.raw) && leadsToFence(index)) index += 1;
++      const ownIntro = !startsAnItem.has(index) && !LIST_ITEM.test(segments[index]!.raw);
++      if (ownIntro && leadsToFence(index)) index += 1;
 +    }
 +    while (index < segments.length) {
 +      if (isFence(index)) found.push(index);
@@ -11324,12 +11885,13 @@ index 0000000000..d64ef4842a
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/replyPersistence.ts b/apps/web/src/components/chat/sorted-reply/replyPersistence.ts
 new file mode 100644
-index 0000000000..1136fe072a
+index 0000000000..ca9869e9d4
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/replyPersistence.ts
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,142 @@
 +import type { PersistStorage, StorageValue } from "zustand/middleware";
 +import type { StateStorage } from "~/lib/storage";
++import { withFairChoices } from "./replyChoices.logic";
 +import { archiveKey, type ArchivedReply, type ReplyArchive } from "./replyArchive";
 +import type { StoredReply, ThreadSortedState } from "./sortedReplyItems.logic";
 +
@@ -11348,6 +11910,14 @@ index 0000000000..1136fe072a
 +    next[threadKey] = { ...thread, replies: { ...thread.replies, [reply.messageId]: reply } };
 +  }
 +  return next;
++}
++
++function withFairReply(reply: StoredReply): StoredReply {
++  const { questions } = reply.sorted;
++  const fair = questions.map(withFairChoices);
++  return fair.every((question, index) => question === questions[index])
++    ? reply
++    : { ...reply, sorted: { ...reply.sorted, questions: fair } };
 +}
 +
 +type Replies = ThreadSortedState["replies"];
@@ -11446,8 +12016,12 @@ index 0000000000..1136fe072a
 +  };
 +
 +  const load = async (): Promise<ReadonlyArray<ArchivedReply> | null> => {
-+    const rows = await archive.list().catch(() => null);
-+    if (rows === null) return null;
++    const stored = await archive.list().catch(() => null);
++    if (stored === null) return null;
++    const rows = stored.map(({ threadKey, reply }) => ({
++      threadKey,
++      reply: withFairReply(reply),
++    }));
 +    for (const [threadKey, { replies }] of Object.entries(withArchivedReplies({}, rows))) {
 +      archived.set(threadKey, replies);
 +    }
@@ -11459,12 +12033,15 @@ index 0000000000..1136fe072a
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/replyText.logic.ts b/apps/web/src/components/chat/sorted-reply/replyText.logic.ts
 new file mode 100644
-index 0000000000..8c6aaadec9
+index 0000000000..ef5080e611
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/replyText.logic.ts
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,46 @@
 +export const FENCE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})(.*)$/;
 +export const CODE_SPAN = /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g;
++
++export const asksForFact =
++  /^(?:is|are|was|were|did|does|has|have)\b|^do you (?:have|own|use|know|see|remember)\b/i;
 +
 +const LINK_OR_CODE = /\[([^\]]*)\]\(([^)\s]*)[^)]*\)|(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\3(?!`)|\*\*|`/g;
 +
@@ -11880,10 +12457,10 @@ index 0000000000..c086eba22c
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReply.logic.test.ts b/apps/web/src/components/chat/sorted-reply/sortedReply.logic.test.ts
 new file mode 100644
-index 0000000000..a76453910a
+index 0000000000..1696c4a3a4
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortedReply.logic.test.ts
-@@ -0,0 +1,388 @@
+@@ -0,0 +1,398 @@
 +import * as DateTime from "effect/DateTime";
 +import { describe, expect, it } from "vite-plus/test";
 +import { followUpsFromModel } from "./replyFollowUps.logic";
@@ -11892,6 +12469,7 @@ index 0000000000..a76453910a
 +  extractReplyHighlights,
 +  partsThatFit,
 +  replyParts,
++  sectionBody,
 +  sectionMeta,
 +  shouldSortReply,
 +  sortedReplyFromModel,
@@ -12157,6 +12735,15 @@ index 0000000000..a76453910a
 +    ]);
 +  });
 +
++  it("shows a section heading once in the reader", () => {
++    const section = { title: "How it decides", summary: "" };
++    expect(sectionBody({ ...section, markdown: "### How it decides\nIt reads the date." })).toBe(
++      "It reads the date.",
++    );
++    const other = "### The second pass\nIt reads the sentence.";
++    expect(sectionBody({ ...section, markdown: other })).toBe(other);
++  });
++
 +  it("extracts verified PR links, section metadata, open counts, and unsaved drafts", () => {
 +    const highlights = extractReplyHighlights(
 +      "Opened [PR #88](https://github.com/acme/app/pull/88) and updated [Runbook](https://docs.example.com/runbook).",
@@ -12274,10 +12861,10 @@ index 0000000000..a76453910a
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReply.logic.ts b/apps/web/src/components/chat/sorted-reply/sortedReply.logic.ts
 new file mode 100644
-index 0000000000..056eee2ce7
+index 0000000000..0fa7523d5d
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortedReply.logic.ts
-@@ -0,0 +1,810 @@
+@@ -0,0 +1,811 @@
 +import * as Option from "effect/Option";
 +import * as Schema from "effect/Schema";
 +import {
@@ -12288,7 +12875,8 @@ index 0000000000..056eee2ce7
 +  findCommands,
 +  type ReplyCommand,
 +} from "./replyCommands.logic";
-+import { cleanInline, comparable, FENCE, plainText } from "./replyText.logic";
++import { answerMode, withBothAnswers, withEveryChoice } from "./replyChoices.logic";
++import { asksForFact, cleanInline, comparable, FENCE, plainText } from "./replyText.logic";
 +
 +const MIN_REPLY_CHARS = 500;
 +const MAX_REPLY_CHARS = 400_000;
@@ -12481,7 +13069,7 @@ index 0000000000..056eee2ce7
 +          mode: { enum: ["single", "multiple", "text"] },
 +          options: {
 +            type: "array",
-+            maxItems: 6,
++            maxItems: 8,
 +            items: {
 +              type: "object",
 +              required: ["label", "detail", "recommended"],
@@ -12533,8 +13121,16 @@ index 0000000000..056eee2ce7
 +- about: the part numbers that explain what the question is about, such as the problem, the choices and the risks. They are often far above the question.
 +- question: one short question that the person can answer without the reply. Name the thing and what will happen to it. "Do you want me to fix the alert first?" becomes "Should I make the release tool warn you when it can't reach GitHub, before I fix the other five problems?". Never leave "it", "this", "that", "the fix" or "first" unexplained. Keep who does the action: "Can I merge it?" stays "Can I merge ...?", never "Can you merge ...?".
 +- context: what the person must know to decide, in one to three short plain sentences, at most 60 words. The person sees only the question, the context and the options, and may have forgotten the work. Say what the thing is, what is wrong or what changed, and what follows from each answer when the reply says so. Take every fact from the reply. Do not repeat the question, and do not leave this empty.
-+- mode: single when one answer is needed, multiple only when the agent allows several, text when the reply offers no choices or asks when, what or which without listing them.
-+- options: the choices the reply offers, with short labels. Yes and No only fit a question that starts with a verb such as should, can or do. When the agent would do only a part, make that part its own option, such as "Yes, but leave the firmware". detail is what happens if the person picks it, as the reply states, or empty. Never use detail to repeat the label or to say only that the agent prefers it. recommended is true only when the reply says the agent prefers that option. Never invent an option, a preference or a consequence.
++- mode: single when picking one answer rules out the others. This is the usual case: yes or no, one way or another way, which one, what comes first, how far to go, or a fact. multiple only when the options are separate pieces of work and the person could sensibly want two or more of them, such as a list of follow-ups that the agent offers. text when the reply offers no choices or asks when, what or which without listing them.
++- options: every answer that the reply makes possible, with short labels. Read the whole reply for them, because the sentence that asks often names only some:
++  - A question about a list ("any of those four?", "the follow-ups above?") gets one option for each item of that list, never only Yes and No. When the agent offers several follow-ups in a list, make one question of them.
++  - When the agent names only some items of a longer list, include the other items too. "Which first, the login loop or the slow report?" about five listed faults gets five options.
++  - When a plan has numbered phases or steps and the agent asks where to start or stop, give one option for each place to stop, from the first phase alone to all phases, such as "Phase 1 only", "Phases 1 and 2" and "All 5 phases". This is also true for "Shall I start with phase 1?".
++  - Yes and No only fit a question that starts with a verb such as should, can or do. Then always give both.
++  - When the agent would do only a part, make that part its own option, such as "Yes, but leave the firmware".
++  - Every option must come from the reply. Never invent an option, a preference or a consequence.
++  - detail is what happens if the person picks it, as the reply states, or empty. Never use detail to repeat the label or to say only that the agent prefers it.
++  - recommended is true only when the reply says the agent prefers that option.
 +
 +todos: every action the person must do themselves, such as signing in, running a command on their own machine, testing on their phone, rotating a key or reviewing a pull request. Include each item of a list such as "What's left for you" or "What I need from you", and an action the person should do before the agent can continue. Steps of one job are one todo. Never include work the agent did, plans to do, or offers to do, a warning about what not to do, an action that only applies if something goes wrong, or telling the agent that something is done. If the action is only to answer a question, or is one of the options of a question, use questions instead. Instructions the person asked for, such as how to open an app, are not todos.
 +- quote: the exact words that hand it over, copied from the reply.
@@ -12668,24 +13264,12 @@ index 0000000000..056eee2ce7
 +  /\?|\b(?:if|when|whether|unless) you(?:['’]d| would)? (?:want|like|prefer|rather)\b|\byou can (?:either|choose|pick)\b|\bif (?:that|this|it)(?:['’]s| is) (?:wrong|not right|not what)\b/i;
 +const statesPreference =
 +  /\b(?:recommend(?:ed|ation)?|suggest|prefer|advise|I['’]d|I would|better|best|safer|safest|default|my (?:choice|pick|vote))\b/i;
-+const asksForFact =
-+  /^(?:do you (?:have|own|use|know|see|remember)|have you|did you|are you|were you|is your|does your)\b/i;
 +const opensWithQuestionWord = /^(?:when|what|which|who|whom|whose|where|why|how)\b/i;
 +const swapsPerson = /^(can|could|may|should|shall)\s+you\b/i;
 +const notATask =
 +  /^(?:do not|don['’]t|avoid|never|wait\b|say\b|tell (?:me|the agent)\b|let (?:me|the agent)\b|report back\b|reply (?:with|done|when|once|["“'`]))/i;
-+const asksForOne = /\bwhich (?:one|\w*[^s\W]) (?:should|shall|do|would)\b/i;
-+const allowsSeveral = /\b(?:more than one|several|any of|all that|as many)\b/i;
 +const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])\s+/;
 +const YES_NO_LABEL = /^(?:yes|no)$/i;
-+const yesOrNo =
-+  /^(?:should|shall|can|could|may|do|does|did|is|are|was|were|has|have|will|would|want|ok|okay)\b(?!.*\bor\b)/i;
-+const YES_NO: ReadonlyArray<SortedOption> = [
-+  // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
-+  { label: "Yes", detail: "", recommended: false },
-+  // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
-+  { label: "No", detail: "", recommended: false },
-+];
 +
 +function isAgentWork(title: string, quote: string): boolean {
 +  return (
@@ -12837,7 +13421,10 @@ index 0000000000..056eee2ce7
 +  };
 +
 +  const reply = parts.join("\n\n");
-+  const finder = findCommands(parts);
++  const finder = findCommands(
++    parts,
++    [...sort.questions, ...sort.todos].map(({ quote }) => quote),
++  );
 +  const besideOther = (quote: string) =>
 +    new Set(
 +      sort.todos
@@ -12894,28 +13481,22 @@ index 0000000000..056eee2ce7
 +        labels.add(label);
 +        return true;
 +      });
-+      const usable =
-+        options.length >= 2 || (options.length === 1 && !yesOrNo.test(asked))
-+          ? options.map((option) => ({
-+              ...option,
-+              label: cleanInline(option.label),
-+              detail: exactSentences(cleanInline(option.detail), reply),
-+              recommended: option.recommended && canPrefer,
-+            }))
-+          : yesOrNo.test(asked)
-+            ? YES_NO
-+            : [];
++      const cleaned = options.map((option) => ({
++        ...option,
++        label: cleanInline(option.label),
++        detail: exactSentences(cleanInline(option.detail), reply),
++        recommended: option.recommended && canPrefer,
++      }));
++      const usable = withEveryChoice(asked, withBothAnswers(asked, cleaned), reply);
 +      const recommended = usable.filter((option) => option.recommended).length;
-+      const several =
-+        item.mode === "multiple" &&
-+        !(asksForOne.test(quote) && !allowsSeveral.test(partWith(item.quote)));
++      const mode = answerMode({ question, quote, mode: item.mode }, usable, partWith(item.quote));
 +      return {
 +        id: itemId("question", item.quote),
 +        question,
 +        context: exactSentences(cleanInline(item.context), reply),
-+        mode: usable.length === 0 ? "text" : several ? "multiple" : "single",
++        mode,
 +        options:
-+          !several && recommended > 1
++          mode !== "multiple" && recommended > 1
 +            ? usable.map((option) => ({ ...option, recommended: false }))
 +            : usable,
 +        quote,
@@ -13060,6 +13641,13 @@ index 0000000000..056eee2ce7
 +  return highlights;
 +}
 +
++export function sectionBody({ title, markdown }: SortedSection): string {
++  const [first = "", ...rest] = markdown.trimStart().split("\n");
++  const repeated =
++    title !== null && isHeadingLine(first) && comparable(foldTitle(first)) === comparable(title);
++  return repeated ? rest.join("\n").trim() : markdown;
++}
++
 +export function sectionMeta(markdown: string): SectionMeta {
 +  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
 +  let codeBlocks = 0;
@@ -13090,11 +13678,12 @@ index 0000000000..056eee2ce7
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReplyItems.logic.ts b/apps/web/src/components/chat/sorted-reply/sortedReplyItems.logic.ts
 new file mode 100644
-index 0000000000..53de43d7ce
+index 0000000000..b572794a18
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortedReplyItems.logic.ts
-@@ -0,0 +1,429 @@
+@@ -0,0 +1,431 @@
 +import * as DateTime from "effect/DateTime";
++import { standsAlone } from "./replyChoices.logic";
 +import { plainText } from "./replyText.logic";
 +import { type SortedQuestion, type SortedReply, type SortedTodo } from "./sortedReply.logic";
 +
@@ -13122,6 +13711,7 @@ index 0000000000..53de43d7ce
 +  readonly note?: string;
 +  readonly sentAt?: string;
 +  readonly handedOver?: boolean;
++  readonly declined?: boolean;
 +  readonly dismissed?: boolean;
 +  readonly settledQuote?: string;
 +  readonly askedAgainBy?: string;
@@ -13343,7 +13933,7 @@ index 0000000000..53de43d7ce
 +): ReadonlyArray<string> {
 +  if (question.mode !== "multiple") return [customText];
 +  const labels = new Set(question.options.map((option) => option.label));
-+  return [...answers.filter((value) => labels.has(value)), customText];
++  return [...answers.filter((value) => labels.has(value) && !standsAlone(value)), customText];
 +}
 +
 +function quoted(text: string): string {
@@ -13683,10 +14273,10 @@ index 0000000000..2330bba969
 +);
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReplyStore.ts b/apps/web/src/components/chat/sorted-reply/sortedReplyStore.ts
 new file mode 100644
-index 0000000000..2650163708
+index 0000000000..d0f99ce35c
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortedReplyStore.ts
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,379 @@
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { create } from "zustand";
@@ -13750,6 +14340,7 @@ index 0000000000..2650163708
 +  readonly askedAgain: (ref: ScopedThreadRef, olderKey: string, newerKey: string) => void;
 +  readonly markSent: (ref: ScopedThreadRef, keys: ReadonlyArray<string>, sentAt: string) => void;
 +  readonly handOver: (ref: ScopedThreadRef, keys: ReadonlyArray<string>, sentAt: string) => void;
++  readonly decline: (ref: ScopedThreadRef, keys: ReadonlyArray<string>, sentAt: string) => void;
 +  readonly setView: (messageId: string, view: ReplyView) => void;
 +}
 +
@@ -13792,6 +14383,26 @@ index 0000000000..2650163708
 +    if (current.sentAt !== undefined) return thread;
 +    return { ...thread, items: { ...thread.items, [target]: update(current) } };
 +  });
++}
++
++function withClosedItems(
++  state: SortedReplyStore,
++  ref: ScopedThreadRef,
++  keys: ReadonlyArray<string>,
++  mark: Pick<ItemState, "handedOver" | "declined" | "sentAt">,
++) {
++  return withThread(state, ref, (thread) => ({
++    ...thread,
++    items: {
++      ...thread.items,
++      ...Object.fromEntries(
++        keys.map((key) => {
++          const target = resolveItemKey(thread, key);
++          return [target, { ...openItemState(thread.items[target] ?? {}), ...mark }];
++        }),
++      ),
++    },
++  }));
 +}
 +
 +function replyItemKeys(reply: StoredReply): ReadonlySet<string> {
@@ -14014,21 +14625,9 @@ index 0000000000..2650163708
 +          }),
 +        ),
 +      handOver: (ref, keys, sentAt) =>
-+        set((state) =>
-+          withThread(state, ref, (thread) => ({
-+            ...thread,
-+            items: {
-+              ...thread.items,
-+              ...Object.fromEntries(
-+                keys.map((key) => {
-+                  const target = resolveItemKey(thread, key);
-+                  const item = openItemState(thread.items[target] ?? {});
-+                  return [target, { ...item, handedOver: true, sentAt }];
-+                }),
-+              ),
-+            },
-+          })),
-+        ),
++        set((state) => withClosedItems(state, ref, keys, { handedOver: true, sentAt })),
++      decline: (ref, keys, sentAt) =>
++        set((state) => withClosedItems(state, ref, keys, { declined: true, sentAt })),
 +      setView: (messageId, view) =>
 +        set((state) => ({ viewByMessage: { ...state.viewByMessage, [messageId]: view } })),
 +    }),
@@ -15550,6 +16149,75 @@ index 0000000000..c21d636976
 +      parentThreadId,
 +    );
 +  };
++}
+diff --git a/apps/web/src/components/chat/sorted-reply/useSendItems.ts b/apps/web/src/components/chat/sorted-reply/useSendItems.ts
+new file mode 100644
+index 0000000000..4ebb958c94
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/useSendItems.ts
+@@ -0,0 +1,63 @@
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import { part, plural, useGT } from "gt-react";
++import { flushSync } from "react-dom";
++import { toastManager } from "../../ui/toast";
++import { keepFocusNear } from "./DeskParts";
++import { declineMessage, handOverMessage } from "./handOver.logic";
++import { plainText } from "./replyText.logic";
++import type { ThreadItem } from "./sortedReplyItems.logic";
++import { useSortedReplyStore } from "./sortedReplyStore";
++import { useThreadMessenger } from "./useThreadMessenger";
++
++export function useSendItems() {
++  const gt = useGT();
++  const { cannotSend, send } = useThreadMessenger();
++
++  const sendItems = (
++    threadRef: ScopedThreadRef,
++    entries: ReadonlyArray<ThreadItem>,
++    as: "handed-over" | "declined",
++    onSent?: () => void,
++  ) => {
++    const [first] = entries;
++    if (first === undefined || !useSortedReplyStore.getState().beginSend(threadRef)) return;
++    const keys = entries.map(({ key }) => key);
++    const { item } = first;
++    const title = plainText(item.kind === "todo" ? item.todo.title : item.question.question);
++    const text = as === "declined" ? declineMessage(entries) : handOverMessage(entries);
++    void send(threadRef, text)
++      .then((sent) => {
++        if (sent) {
++          const store = useSortedReplyStore.getState();
++          const close = as === "declined" ? store.decline : store.handOver;
++          keepFocusNear();
++          flushSync(() => close(threadRef, keys, new Date().toISOString()));
++          onSent?.();
++        }
++        toastManager.add({
++          type: sent ? "success" : "error",
++          title: sent
++            ? as === "declined"
++              ? gt`The agent knows`
++              : gt`Handed to the agent`
++            : as === "declined"
++              ? gt`Could not tell the agent. Try again.`
++              : gt`Could not send. The task is still on your list.`,
++          description:
++            keys.length === 1
++              ? title
++              : gt`${plural(
++                  { count: keys.length },
++                  {
++                    one: part`${{ count: keys.length }} task`,
++                    other: part`${{ count: keys.length }} tasks`,
++                  },
++                )}`,
++          timeout: 5_000,
++        });
++      })
++      .finally(() => useSortedReplyStore.getState().endSend(threadRef));
++  };
++
++  return { cannotSend, sendItems };
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/useSortedReplyItems.ts b/apps/web/src/components/chat/sorted-reply/useSortedReplyItems.ts
 new file mode 100644

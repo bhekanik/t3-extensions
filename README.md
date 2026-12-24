@@ -130,7 +130,9 @@ Each fold opens to the agent's exact words. You can show the exact sentence behi
 
 Each question says what it is about and what follows from each answer, so you can decide without the original reply. **Show background** opens the part of the reply that explains it.
 
-Click an option, press its number, or write your own answer. Multiple-choice questions stay open until you choose **Done**. Tick a task when you finish it, and add a note if the agent needs one.
+Click an option, press its number, or write your own answer in **Something else**. **Pick one** means that one answer rules out the others. **Tick all that apply** stays open until you choose **Done**. When a plan has phases, you can stop after any of them, not only after the ones that the agent named.
+
+Tick a task when you finish it, and add a note if the agent needs one. If you will not do something, choose the **X**. Then choose **Tell the agent** if the agent must know.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="previews/multiple-choice-dark.webp">
@@ -149,7 +151,7 @@ Some tasks are ones that the agent can do. Choose **Let the agent do it** on a t
 
 Your answers and ticks stay with you until you send them. The tray above the message box collects your answers and ticks. It also lists open items from older replies. If you answer one of those much later, the message quotes the original request, so the agent knows what you mean.
 
-Three buttons send a message at once: **Let the agent do it**, **Carry on**, and **Ask if it is all done**. The last two appear under the newest reply.
+Four buttons send a message at once: **Let the agent do it**, **Tell the agent**, **Carry on**, and **Ask if it is all done**. The last two appear under the newest reply.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="previews/tray-dark.webp">
@@ -208,7 +210,7 @@ Open questions and tasks move to **Done** by themselves when you settle or archi
 - Replies shorter than 500 characters are not sorted. They appear in **Updates**.
 - For replies longer than 24,000 characters, the model reads the parts that ask for something in full and shortened versions of the rest. You still see all the text.
 - The model can miss or misread an item. The original reply is always one click away.
-- Replies that an older build sorted keep their old items. Commands and background appear on replies that this build sorts.
+- Replies that an older build sorted keep their old items. To get missing commands, background or options, use the refresh button on that reply.
 - T3 Code loads one custom frontend at a time.
 - Each T3 Code release needs a new Sorted Reply build. After T3 Code updates, run `npx t3extensions update`, or restore the bundled frontend until a build is ready.
 
