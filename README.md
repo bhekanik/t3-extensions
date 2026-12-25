@@ -13,7 +13,7 @@ The screenshots show the real app with made-up project data.
 ## Before you install
 
 - **T3 Code desktop 0.1.17.** Check **About T3 Code**. Other versions are not tested, and the web and mobile apps cannot load custom frontends.
-- **A model to do the sorting.** Use a free model on your computer, or an API key from a service such as OpenAI, Anthropic or Google Gemini. The app helps you [connect one](#connect-a-sorting-model).
+- **A model to do the sorting.** Use an account that T3 Code is already connected to, such as Claude or Codex, a free model on your computer, or an API key. The app helps you [connect one](#connect-a-sorting-model).
 - **Node.js 18 or newer**, only if you install with `npx`.
 
 A custom frontend runs with the same permissions as T3 Code. It can read your threads and run commands. Read the [patch](patches/sorted-reply-0.1.17.patch) or [build it yourself](#build-it-yourself) if you want to check it first.
@@ -27,7 +27,7 @@ A custom frontend runs with the same permissions as T3 Code. It can read your th
    ```
 
 2. In T3 Code, open **View → Use Custom Frontend…**, paste `~/.t3-extensions/active`, and choose **Trust and Use**.
-3. T3 Code reloads. If no sorting model is ready, the setup opens by itself. Choose one of the [four ways to sort](#connect-a-sorting-model).
+3. T3 Code reloads. If no sorting model is ready, the setup opens by itself. Choose one of the [five ways to sort](#connect-a-sorting-model).
 
 To go back, choose **View → Restore Bundled Frontend**. To update later, run `npx t3extensions update`.
 
@@ -49,6 +49,7 @@ A small model reads each finished reply and finds the questions and tasks in it.
 
 | Choose | If you | Replies go to | Cost |
 | --- | --- | --- | --- |
+| [A model you already use in T3 Code](#a-model-you-already-use-in-t3-code) | have Claude, Codex or another account connected to T3 Code, and want no key and no download | That account | Counts towards that account's limits |
 | [Ollama](#ollama-on-your-computer) | have 8 GB of memory or more, and want replies to stay on your computer | Nowhere | Free |
 | [An API key](#an-api-key) | want the best results with nothing to download | That service | Less than 0.1 cents for each reply with a small model |
 | [LM Studio](#lm-studio-on-your-computer) | already use LM Studio | Nowhere | Free |
@@ -56,10 +57,18 @@ A small model reads each finished reply and finds the questions and tasks in it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="previews/setup-dark.webp">
-  <img alt="The setup with four choices: Ollama, an API key, LM Studio and another server. Each says what it needs and where replies go." src="previews/setup-light.webp" width="560">
+  <img alt="The setup with five choices: a model you already use in T3 Code, Ollama, an API key, LM Studio and another server. Each says what it needs and where replies go." src="previews/setup-light.webp" width="560">
 </picture>
 
-After you connect a model, it sorts a sample reply so you can see the result. The setup uses a new service only after that sample works.
+After you connect a model, it sorts a sample reply so you can see the result. The setup uses a new service only after that sample works. To switch later, open **Sorting** and choose **Change model**.
+
+### A model you already use in T3 Code
+
+Pick a model from any account that is connected in T3 Code, then choose **Try and use**. You need no API key.
+
+- In my tests with a Claude account, Claude Haiku 5.5 took 9 to 18 seconds for each reply.
+- T3 Code uses the same model to clean up voice dictation. If you change one, the other changes too.
+- If the account is signed out or at its limit, T3 Code uses another account that you connected.
 
 ### Ollama, on your computer
 
@@ -106,7 +115,7 @@ Paste the key and choose **Connect**. The setup recognises the service from most
 
 Claude Haiku 5.5, through OpenRouter, scored 10 of 10 in the same test with build 3. For the other services I checked only that T3 Code reaches them and reads their errors, not how well they sort.
 
-A ChatGPT or Claude subscription does not include an API key. Use a key with a spending limit, because T3 Code saves it without encryption.
+A ChatGPT or Claude subscription does not include an API key. To sort with a subscription, use [a model you already use in T3 Code](#a-model-you-already-use-in-t3-code). Use a key with a spending limit, because T3 Code saves it without encryption.
 
 ### LM Studio, on your computer
 
@@ -138,7 +147,13 @@ Each question says what it is about and what follows from each answer, so you ca
 
 Click an option, press its number, or write your own answer in **Something else**. **Pick one** means that one answer rules out the others. **Tick all that apply** stays open until you choose **Done**. When a plan has phases, you can stop after any of them, not only after the ones that the agent named.
 
-Tick a task when you finish it, and add a note if the agent needs one. If you will not do something, choose the **X**. Then choose **Tell the agent** if the agent must know.
+Tick a task when you finish it, and add a note if the agent needs one.
+
+### Ask, or say no
+
+If a task is not clear, choose **Ask** and write a question or comment. The task leaves your list. If you still have to do it, the agent lists it again in its next reply.
+
+If you will not do something, choose the **X**. The agent gets a message about it after about 10 seconds. Until then, you can choose **Undo**, or **Don't tell** to dismiss the item without a message. **Dismiss all** in **Needs you** sends one message to each thread.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="previews/multiple-choice-dark.webp">
@@ -157,7 +172,7 @@ Some tasks are ones that the agent can do. Choose **Let the agent do it** on a t
 
 Your answers and ticks stay with you until you send them. The tray above the message box collects your answers and ticks. It also lists open items from older replies. If you answer one of those much later, the message quotes the original request, so the agent knows what you mean.
 
-Four buttons send a message at once: **Let the agent do it**, **Tell the agent**, **Carry on**, and **Ask if it is all done**. The last two appear under the newest reply.
+These send a message without the tray: **Let the agent do it**, **Ask**, the **X**, **Carry on**, and **Ask if it is all done**. The last two appear under the newest reply.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="previews/tray-dark.webp">
@@ -170,7 +185,7 @@ Four buttons send a message at once: **Let the agent do it**, **Tell the agent**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="previews/needs-you-dark.webp">
-  <img alt="The Needs you window with open questions and tasks from two threads, a search field and a list of views" src="previews/needs-you-light.webp" width="720">
+  <img alt="The Needs you window with a question and its options, an item marked Might need you, a search field and a list of views" src="previews/needs-you-light.webp" width="720">
 </picture>
 
 ### Plan the tasks
@@ -208,15 +223,16 @@ Open questions and tasks move to **Done** by themselves when you settle or archi
 ## Where your data goes
 
 - With a model on your computer, replies stay on your computer.
-- With a hosted service, each finished reply goes to that service. So do the project name, the thread title, some of your recent messages, and your open questions and tasks from that thread. Check the service's privacy terms first.
+- With a model you already use in T3 Code, or with a hosted service, each finished reply goes to that account or service. So do the project name, the thread title, some of your recent messages, and your open questions and tasks from that thread. Check the service's privacy terms first.
 - Your answers, plans, notes, settings and API keys are stored in T3 Code on this device. The API keys are not encrypted. Nothing syncs to other devices.
 
 ## Limits
 
-- Replies shorter than 500 characters are not sorted. They appear in **Updates**.
+- Replies shorter than 500 characters are not sorted, unless they answer an **Ask** or an **X**. They appear in **Updates**.
 - For replies longer than 24,000 characters, the model reads the parts that ask for something in full and shortened versions of the rest. You still see all the text.
 - Sorted Reply can still miss or misread an item, and some **Might need you** items will not be for you. The original reply is always one click away.
 - Replies that an older build sorted keep their old items. To get missing commands, background, options or **Might need you** items, use the refresh button on that reply.
+- Sorting with a model you already use in T3 Code goes through T3 Code's voice dictation cleanup. A T3 Code update can change it.
 - T3 Code loads one custom frontend at a time.
 - Each T3 Code release needs a new Sorted Reply build. After T3 Code updates, run `npx t3extensions update`, or restore the bundled frontend until a build is ready.
 

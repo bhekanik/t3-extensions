@@ -179,23 +179,244 @@ index 83285b43c8..ce3e6087c9 100644
                text={messageText}
                renderInsights
                previewMarkdownFences
-diff --git a/apps/web/src/components/chat/sorted-reply/AskThread.tsx b/apps/web/src/components/chat/sorted-reply/AskThread.tsx
+diff --git a/apps/web/src/components/chat/sorted-reply/AskAboutTodo.tsx b/apps/web/src/components/chat/sorted-reply/AskAboutTodo.tsx
 new file mode 100644
-index 0000000000..038e21f81b
+index 0000000000..6cedcd6935
 --- /dev/null
-+++ b/apps/web/src/components/chat/sorted-reply/AskThread.tsx
-@@ -0,0 +1,118 @@
++++ b/apps/web/src/components/chat/sorted-reply/AskAboutTodo.tsx
+@@ -0,0 +1,116 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { T, useGT } from "gt-react";
-+import { MessageCircleQuestionIcon, SendIcon } from "lucide-react";
++import { MessageCircleQuestionIcon } from "lucide-react";
++import { useRef, useState, type RefObject } from "react";
++import { flushSync } from "react-dom";
++import { textDirection } from "~/textDirection";
++import { Button } from "../../ui/button";
++import { toastManager } from "../../ui/toast";
++import { AskForm } from "./AskForm";
++import { keepFocusNear } from "./DeskParts";
++import { askAboutTodoMessage } from "./handOver.logic";
++import { plainText } from "./replyText.logic";
++import type { SortedTodo } from "./sortedReply.logic";
++import { useSortedReplyStore } from "./sortedReplyStore";
++
++interface TodoAsk {
++  readonly open: boolean;
++  readonly text: string;
++  readonly button: RefObject<HTMLButtonElement | null>;
++  readonly setOpen: (open: boolean) => void;
++  readonly setText: (text: string) => void;
++}
++
++export function useTodoAsk(): TodoAsk {
++  const button = useRef<HTMLButtonElement>(null);
++  const [open, setOpen] = useState(false);
++  const [text, setText] = useState("");
++  return { open, text, button, setOpen, setText };
++}
++
++export function AskAboutTodoButton({
++  ask,
++  todo,
++}: {
++  readonly ask: TodoAsk;
++  readonly todo: SortedTodo;
++}) {
++  const gt = useGT();
++  const title = plainText(todo.title);
++  return (
++    <Button
++      ref={ask.button}
++      size="xs"
++      variant="ghost-muted"
++      data-ask-todo="true"
++      aria-expanded={ask.open}
++      aria-label={gt`Ask or comment: ${{ title }}`}
++      onClick={() => ask.setOpen(!ask.open)}
++    >
++      <MessageCircleQuestionIcon aria-hidden="true" />
++      {gt({ context: "verb, ask the agent about a task" })`Ask`}
++    </Button>
++  );
++}
++
++export function AskAboutTodoForm({
++  ask,
++  threadRef,
++  itemKey,
++  todo,
++  onAsked,
++}: {
++  readonly ask: TodoAsk;
++  readonly threadRef: ScopedThreadRef;
++  readonly itemKey: string;
++  readonly todo: SortedTodo;
++  readonly onAsked?: () => void;
++}) {
++  const gt = useGT();
++  const close = () => {
++    ask.setOpen(false);
++    ask.button.current?.focus();
++  };
++  return (
++    <AskForm
++      threadRef={threadRef}
++      text={ask.text}
++      label={gt`Your question or comment about this task`}
++      placeholder={gt`Ask a question or add a comment`}
++      hint={gt`Goes to the agent now and leaves your list. The next reply brings it back if you still need to do it.`}
++      compose={(text) => askAboutTodoMessage(todo, text)}
++      onTextChange={ask.setText}
++      onSent={(text) => {
++        keepFocusNear();
++        flushSync(() => {
++          ask.setText("");
++          ask.setOpen(false);
++          useSortedReplyStore
++            .getState()
++            .closeAsked(threadRef, itemKey, text, new Date().toISOString());
++        });
++        onAsked?.();
++        toastManager.add({
++          type: "success",
++          title: gt`Sent to the agent, and off your list`,
++          description: plainText(todo.title),
++          timeout: 5_000,
++        });
++      }}
++      onClose={close}
++    />
++  );
++}
++
++export function AskedAboutTodo({ asked }: { readonly asked: string | undefined }) {
++  if (asked === undefined) return null;
++  return (
++    <span
++      className="mt-0.5 block text-xs text-pretty text-muted-foreground wrap-anywhere"
++      dir={textDirection(asked)}
++      data-asked-todo="true"
++    >
++      <T>You asked:</T> {asked}
++    </span>
++  );
++}
+diff --git a/apps/web/src/components/chat/sorted-reply/AskForm.tsx b/apps/web/src/components/chat/sorted-reply/AskForm.tsx
+new file mode 100644
+index 0000000000..e247c51355
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/AskForm.tsx
+@@ -0,0 +1,95 @@
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import { T, useGT } from "gt-react";
++import { SendIcon } from "lucide-react";
 +import { useState } from "react";
 +import { isMacPlatform } from "~/lib/utils";
 +import { Button } from "../../ui/button";
 +import { Spinner } from "../../ui/spinner";
 +import { Textarea } from "../../ui/textarea";
++import { useThreadMessenger } from "./useThreadMessenger";
++
++export function AskForm({
++  threadRef,
++  text,
++  label,
++  placeholder,
++  hint,
++  compose,
++  onTextChange,
++  onSent,
++  onClose,
++}: {
++  readonly threadRef: ScopedThreadRef;
++  readonly text: string;
++  readonly label: string;
++  readonly placeholder: string;
++  readonly hint: string;
++  readonly compose: (text: string) => string;
++  readonly onTextChange: (text: string) => void;
++  readonly onSent: (text: string) => void;
++  readonly onClose: () => void;
++}) {
++  const gt = useGT();
++  const { cannotSend, send } = useThreadMessenger();
++  const [state, setState] = useState<"idle" | "sending" | "failed">("idle");
++  const reason = cannotSend(threadRef);
++  const sending = state === "sending";
++  const ready = text.trim() !== "" && reason === null && !sending;
++
++  const submit = () => {
++    if (!ready) return;
++    setState("sending");
++    void send(threadRef, compose(text)).then((sent) => {
++      setState(sent ? "idle" : "failed");
++      if (sent) onSent(text.trim());
++    });
++  };
++
++  return (
++    <form
++      className="flex w-full basis-full flex-col gap-2"
++      onSubmit={(event) => {
++        event.preventDefault();
++        submit();
++      }}
++    >
++      <Textarea
++        autoFocus
++        size="sm"
++        dir="auto"
++        value={text}
++        readOnly={sending}
++        aria-label={label}
++        placeholder={placeholder}
++        onChange={(event) => onTextChange(event.target.value)}
++        onKeyDown={(event) => {
++          const mod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
++          if (event.key === "Enter" && mod) {
++            event.preventDefault();
++            submit();
++          } else if (event.key === "Escape") {
++            event.stopPropagation();
++            onClose();
++          }
++        }}
++      />
++      <div className="flex flex-wrap items-center justify-between gap-2">
++        <p
++          className="min-w-0 flex-1 basis-48 text-xs text-pretty text-muted-foreground"
++          role={state === "failed" ? "alert" : undefined}
++        >
++          {state === "failed" ? gt`Could not send. Your question is still here.` : (reason ?? hint)}
++        </p>
++        <div className="ms-auto flex shrink-0 items-center gap-2">
++          <Button size="xs" variant="ghost" onClick={onClose}>
++            <T>Cancel</T>
++          </Button>
++          <Button size="xs" type="submit" disabled={!ready}>
++            {sending ? <Spinner size="xs" aria-hidden="true" /> : <SendIcon aria-hidden="true" />}
++            <T>Send</T>
++          </Button>
++        </div>
++      </div>
++    </form>
++  );
++}
+diff --git a/apps/web/src/components/chat/sorted-reply/AskThread.tsx b/apps/web/src/components/chat/sorted-reply/AskThread.tsx
+new file mode 100644
+index 0000000000..f8b06cd232
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/AskThread.tsx
+@@ -0,0 +1,66 @@
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import { T, useGT } from "gt-react";
++import { MessageCircleQuestionIcon } from "lucide-react";
++import { useState } from "react";
++import { Button } from "../../ui/button";
 +import { toastManager } from "../../ui/toast";
++import { AskForm } from "./AskForm";
 +import { askMessage } from "./desk.logic";
-+import { useOpenThread, useThreadMessenger } from "./useThreadMessenger";
++import { useOpenThread } from "./useThreadMessenger";
 +
 +export function AskThread({
 +  threadRef,
@@ -210,37 +431,24 @@ index 0000000000..038e21f81b
 +}) {
 +  const gt = useGT();
 +  const openThread = useOpenThread();
-+  const { cannotSend, send } = useThreadMessenger();
 +  const [open, setOpen] = useState(false);
 +  const [question, setQuestion] = useState("");
-+  const [state, setState] = useState<"idle" | "sending" | "failed">("idle");
-+  const reason = open ? cannotSend(threadRef) : null;
-+  const ready = question.trim() !== "" && reason === null && state !== "sending";
 +
-+  const submit = () => {
-+    if (!ready) return;
-+    setState("sending");
-+    void send(threadRef, askMessage(quote, question)).then((sent) => {
-+      if (!sent) {
-+        setState("failed");
-+        return;
-+      }
-+      setState("idle");
-+      setQuestion("");
-+      setOpen(false);
-+      const toastId = toastManager.add({
-+        type: "success",
-+        title: gt`Question sent`,
-+        description: threadTitle,
-+        timeout: 5_000,
-+        actionProps: {
-+          children: gt`Open thread`,
-+          onClick: () => {
-+            toastManager.close(toastId);
-+            openThread(threadRef);
-+          },
++  const confirmSent = () => {
++    setQuestion("");
++    setOpen(false);
++    const toastId = toastManager.add({
++      type: "success",
++      title: gt`Question sent`,
++      description: threadTitle,
++      timeout: 5_000,
++      actionProps: {
++        children: gt`Open thread`,
++        onClick: () => {
++          toastManager.close(toastId);
++          openThread(threadRef);
 +        },
-+      });
++      },
 +    });
 +  };
 +
@@ -253,62 +461,25 @@ index 0000000000..038e21f81b
 +    );
 +  }
 +  return (
-+    <form
-+      className="flex w-full basis-full flex-col gap-2"
-+      onSubmit={(event) => {
-+        event.preventDefault();
-+        submit();
-+      }}
-+    >
-+      <Textarea
-+        autoFocus
-+        size="sm"
-+        dir="auto"
-+        value={question}
-+        aria-label={gt`Your question about this`}
-+        placeholder={gt`What do you want to know?`}
-+        onChange={(event) => setQuestion(event.target.value)}
-+        onKeyDown={(event) => {
-+          const mod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
-+          if (event.key === "Enter" && mod) {
-+            event.preventDefault();
-+            submit();
-+          } else if (event.key === "Escape") {
-+            event.stopPropagation();
-+            setOpen(false);
-+          }
-+        }}
-+      />
-+      <div className="flex flex-wrap items-center justify-between gap-2">
-+        <p
-+          className="min-w-0 flex-1 basis-48 text-xs text-pretty text-muted-foreground"
-+          role={state === "failed" ? "alert" : undefined}
-+        >
-+          {state === "failed"
-+            ? gt`Could not send. Your question is still here.`
-+            : (reason ?? gt`Goes to the original thread with this part quoted.`)}
-+        </p>
-+        <Button size="xs" variant="ghost" onClick={() => setOpen(false)}>
-+          <T>Cancel</T>
-+        </Button>
-+        <Button size="xs" type="submit" disabled={!ready}>
-+          {state === "sending" ? (
-+            <Spinner size="xs" aria-hidden="true" />
-+          ) : (
-+            <SendIcon aria-hidden="true" />
-+          )}
-+          <T>Send</T>
-+        </Button>
-+      </div>
-+    </form>
++    <AskForm
++      threadRef={threadRef}
++      text={question}
++      label={gt`Your question about this`}
++      placeholder={gt`What do you want to know?`}
++      hint={gt`Goes to the original thread with this part quoted.`}
++      compose={(text) => askMessage(quote, text)}
++      onTextChange={setQuestion}
++      onSent={confirmSent}
++      onClose={() => setOpen(false)}
++    />
 +  );
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/DeclineButton.tsx b/apps/web/src/components/chat/sorted-reply/DeclineButton.tsx
 new file mode 100644
-index 0000000000..2d9aea11fa
+index 0000000000..3ce0842b1d
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/DeclineButton.tsx
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,41 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { T, useGT } from "gt-react";
 +import { ForwardIcon } from "lucide-react";
@@ -319,39 +490,43 @@ index 0000000000..2d9aea11fa
 +
 +export function DeclineButton({
 +  threadRef,
-+  entry,
++  entries,
 +  onDeclined,
 +}: {
 +  readonly threadRef: ScopedThreadRef;
-+  readonly entry: ThreadItem;
++  readonly entries: ReadonlyArray<ThreadItem>;
 +  readonly onDeclined?: () => void;
 +}) {
 +  const gt = useGT();
 +  const { cannotSend, sendItems } = useSendItems();
 +  const reason = cannotSend(threadRef);
-+  const { item } = entry;
++  const [first] = entries;
++  if (first === undefined) return null;
++  const count = entries.length;
++  const many = count > 1;
++  const { item } = first;
 +  const title = plainText(item.kind === "todo" ? item.todo.title : item.question.question);
 +  return (
 +    <Button
 +      size="xs"
-+      variant="ghost-muted"
++      variant={many ? "outline" : "ghost-muted"}
 +      data-decline="true"
 +      disabled={reason !== null}
 +      title={reason ?? undefined}
-+      aria-label={gt`Tell the agent that this is not needed: ${{ title }}`}
-+      onClick={() => sendItems(threadRef, [entry], "declined", onDeclined)}
++      aria-label={many ? undefined : gt`Tell the agent that this is not needed: ${{ title }}`}
++      onClick={() => sendItems(threadRef, entries, "declined", onDeclined)}
 +    >
 +      <ForwardIcon aria-hidden="true" />
-+      <T>Tell the agent</T>
++      {many ? gt`Tell the agent about all ${{ count }}` : <T>Tell the agent</T>}
 +    </Button>
 +  );
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/DeskDone.tsx b/apps/web/src/components/chat/sorted-reply/DeskDone.tsx
 new file mode 100644
-index 0000000000..89c3eef940
+index 0000000000..7a0c4ac894
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/DeskDone.tsx
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,137 @@
 +import { T, useGT } from "gt-react";
 +import { HistoryIcon, RotateCcwIcon } from "lucide-react";
 +import { useState } from "react";
@@ -359,8 +534,8 @@ index 0000000000..89c3eef940
 +import { Button } from "../../ui/button";
 +import { toastManager } from "../../ui/toast";
 +import { AskThread } from "./AskThread";
-+import { DeclineButton } from "./DeclineButton";
 +import { DeskEmpty, DeskGroup, DeskList, keepFocusNear, MoreButton, ThreadLine } from "./DeskParts";
++import { TellAgentButton } from "./DismissedItem";
 +import { InlineRichText } from "./InlineRichText";
 +import { groupByDay, type DoneEntry } from "./desk.logic";
 +import { useDeskStore } from "./deskStore";
@@ -379,11 +554,13 @@ index 0000000000..89c3eef940
 +    done: gt`Done`,
 +    "handed-over": gt`Handed to the agent`,
 +    declined: gt`Not needed, and the agent knows`,
++    asked: gt`Asked the agent`,
 +    dismissed: gt`Dismissed`,
 +    left: gt`Untouched for 14 days`,
 +    closed: gt`Thread settled or archived`,
 +    settled: gt`Settled in the thread`,
 +  };
++  const willBeTold = origin.source === "agent" && origin.entry.state.tellAgent === true;
 +  const reopen = () => {
 +    keepFocusNear();
 +    if (origin.source === "own") useDeskStore.getState().reopenTask(origin.task.id);
@@ -411,7 +588,7 @@ index 0000000000..89c3eef940
 +            size="sm"
 +            variant={outcome === "answered" || outcome === "done" ? "success" : "outline"}
 +          >
-+            {outcomes[outcome]}
++            {willBeTold ? gt`Not needed. The agent will be told.` : outcomes[outcome]}
 +          </Badge>
 +          {origin.source === "agent" ? (
 +            <ThreadLine thread={origin.thread} at={entry.at} />
@@ -423,7 +600,7 @@ index 0000000000..89c3eef940
 +        </div>
 +      </div>
 +      {origin.source === "agent" && outcome === "dismissed" ? (
-+        <DeclineButton threadRef={origin.thread.ref} entry={origin.entry} />
++        <TellAgentButton threadRef={origin.thread.ref} entry={origin.entry} />
 +      ) : null}
 +      <Button
 +        size="xs"
@@ -461,8 +638,8 @@ index 0000000000..89c3eef940
 +        title={filtered ? <T>Nothing finished matches</T> : <T>Nothing finished yet</T>}
 +      >
 +        <T>
-+          Answers you sent, finished tasks, tasks you handed to the agent and dismissed items stay
-+          here. You can reopen them.
++          Answers you sent, finished tasks, tasks you handed to the agent or asked about, and
++          dismissed items stay here. You can reopen them.
 +        </T>
 +      </DeskEmpty>
 +    );
@@ -1111,10 +1288,10 @@ index 0000000000..a2e0065a26
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/DeskTasks.tsx b/apps/web/src/components/chat/sorted-reply/DeskTasks.tsx
 new file mode 100644
-index 0000000000..02d8f99dff
+index 0000000000..1d9a93798a
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/DeskTasks.tsx
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,346 @@
 +import { T, useGT } from "gt-react";
 +import {
 +  ArrowUpRightIcon,
@@ -1130,7 +1307,7 @@ index 0000000000..02d8f99dff
 +import { Checkbox } from "../../ui/checkbox";
 +import { Input } from "../../ui/input";
 +import { toastManager } from "../../ui/toast";
-+import { AskThread } from "./AskThread";
++import { AskAboutTodoButton, AskAboutTodoForm, AskedAboutTodo, useTodoAsk } from "./AskAboutTodo";
 +import {
 +  DeskEmpty,
 +  DeskGroup,
@@ -1169,6 +1346,7 @@ index 0000000000..02d8f99dff
 +  const titleId = useId();
 +  const detailsId = useId();
 +  const openThread = useOpenThread();
++  const ask = useTodoAsk();
 +  const [open, setOpen] = useState(false);
 +  const { plan } = task;
 +  const title = plainText(task.title);
@@ -1244,6 +1422,7 @@ index 0000000000..02d8f99dff
 +          >
 +            <InlineRichText text={task.title} copyableCode />
 +          </p>
++          <AskedAboutTodo asked={task.source === "agent" ? task.entry.state.asked : undefined} />
 +          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
 +            {task.source === "agent" ? (
 +              <ThreadLine thread={task.thread} at={task.createdAt} />
@@ -1266,8 +1445,11 @@ index 0000000000..02d8f99dff
 +          </div>
 +        </div>
 +        <div className="ms-auto flex shrink-0 items-center gap-0.5">
-+          {task.source === "agent" && !ticked ? (
-+            <HandOverButton threadRef={task.thread.ref} entries={[task.entry]} />
++          {task.source === "agent" && todo !== null && !ticked ? (
++            <>
++              <AskAboutTodoButton ask={ask} todo={todo} />
++              <HandOverButton threadRef={task.thread.ref} entries={[task.entry]} />
++            </>
 +          ) : null}
 +          <TaskPlanControls title={title} plan={plan} onChange={setPlan} />
 +          <Button
@@ -1287,7 +1469,10 @@ index 0000000000..02d8f99dff
 +            />
 +          </Button>
 +          {task.source === "agent" ? (
-+            <DismissItemButton onDismiss={() => onDismiss(task.thread.ref, task.entry)} />
++            <DismissItemButton
++              item={task.entry.item}
++              onDismiss={() => onDismiss(task.thread.ref, task.entry)}
++            />
 +          ) : (
 +            <Button
 +              size="icon-xs"
@@ -1300,6 +1485,16 @@ index 0000000000..02d8f99dff
 +          )}
 +        </div>
 +      </div>
++      {task.source !== "agent" || todo === null || ticked || !ask.open ? null : (
++        <div className="sm:ps-6.5">
++          <AskAboutTodoForm
++            ask={ask}
++            threadRef={task.thread.ref}
++            itemKey={task.entry.key}
++            todo={todo}
++          />
++        </div>
++      )}
 +      {task.source !== "agent" || ticked || todo?.commands === undefined ? null : (
 +        <div className="sm:ps-6.5">
 +          <ItemCommands
@@ -1345,11 +1540,6 @@ index 0000000000..02d8f99dff
 +                <ArrowUpRightIcon aria-hidden="true" />
 +                <T>Open thread</T>
 +              </Button>
-+              <AskThread
-+                threadRef={task.thread.ref}
-+                threadTitle={task.thread.title}
-+                quote={todo.quote}
-+              />
 +            </div>
 +          ) : null}
 +        </div>
@@ -1620,31 +1810,94 @@ index 0000000000..dcad8e2163
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/DismissItemButton.tsx b/apps/web/src/components/chat/sorted-reply/DismissItemButton.tsx
 new file mode 100644
-index 0000000000..79273580e4
+index 0000000000..a59fe31275
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/DismissItemButton.tsx
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,37 @@
 +import { T, useGT } from "gt-react";
 +import { XIcon } from "lucide-react";
 +import { Button } from "../../ui/button";
 +import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
++import type { SortedItem } from "./sortedReplyItems.logic";
 +
-+export function DismissItemButton({ onDismiss }: { readonly onDismiss: () => void }) {
++export function DismissItemButton({
++  item,
++  onDismiss,
++}: {
++  readonly item: SortedItem;
++  readonly onDismiss: () => void;
++}) {
 +  const gt = useGT();
++  const todo = item.kind === "todo";
 +  return (
 +    <SharedTooltipTrigger
 +      render={
 +        <Button
 +          size="icon-xs"
 +          variant="ghost-muted"
-+          aria-label={gt`No longer needed`}
++          aria-label={todo ? gt`I won't do this` : gt`I won't answer this`}
 +          onClick={onDismiss}
 +        />
 +      }
-+      label={<T>No longer needed</T>}
++      label={
++        todo ? (
++          <T>I won't do this. The agent is told.</T>
++        ) : (
++          <T>I won't answer this. The agent is told.</T>
++        )
++      }
 +    >
 +      <XIcon aria-hidden="true" />
 +    </SharedTooltipTrigger>
++  );
++}
+diff --git a/apps/web/src/components/chat/sorted-reply/DismissedItem.tsx b/apps/web/src/components/chat/sorted-reply/DismissedItem.tsx
+new file mode 100644
+index 0000000000..79d069c744
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/DismissedItem.tsx
+@@ -0,0 +1,43 @@
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import { T } from "gt-react";
++import { Button } from "../../ui/button";
++import { DeclineButton } from "./DeclineButton";
++import type { ThreadItem } from "./sortedReplyItems.logic";
++import { useSortedReplyStore } from "./sortedReplyStore";
++
++export function DismissedNote({ entry }: { readonly entry: ThreadItem }) {
++  if (entry.state.declined) return <T>Not needed, and the agent knows</T>;
++  if (entry.state.tellAgent) return <T>Not needed. The agent will be told.</T>;
++  return <T>No longer needed</T>;
++}
++
++export function TellAgentButton({
++  threadRef,
++  entry,
++  onDeclined,
++}: {
++  readonly threadRef: ScopedThreadRef;
++  readonly entry: ThreadItem;
++  readonly onDeclined?: () => void;
++}) {
++  if (entry.state.declined) return null;
++  if (!entry.state.tellAgent) {
++    return (
++      <DeclineButton
++        threadRef={threadRef}
++        entries={[entry]}
++        {...(onDeclined === undefined ? {} : { onDeclined })}
++      />
++    );
++  }
++  return (
++    <Button
++      size="xs"
++      variant="ghost-muted"
++      data-keep-from-agent="true"
++      onClick={() => useSortedReplyStore.getState().keepFromAgent(threadRef, entry.key)}
++    >
++      <T>Don't tell</T>
++    </Button>
 +  );
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/HandOverButton.tsx b/apps/web/src/components/chat/sorted-reply/HandOverButton.tsx
@@ -1990,13 +2243,13 @@ index 0000000000..e97943ce64
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.browser.test.tsx b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.browser.test.tsx
 new file mode 100644
-index 0000000000..fcc574a1d1
+index 0000000000..1187eec203
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.browser.test.tsx
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,276 @@
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
-+import { userEvent } from "vite-plus/test/browser";
++import { page, userEvent } from "vite-plus/test/browser";
 +
 +import "~/index.css";
 +
@@ -2159,6 +2412,53 @@ index 0000000000..fcc574a1d1
 +  }
 +});
 +
++it("changes the model of a saved key without pasting the key again", async () => {
++  useSortedReplySettingsStore.setState({
++    providers: [
++      DEFAULT_OLLAMA_PROVIDER,
++      {
++        id: "openai",
++        name: "OpenAI",
++        kind: "openai-compatible",
++        baseUrl: "https://api.openai.com/v1",
++        apiKey: "sk-proj-test",
++        models: ["gpt-6-luna"],
++      },
++    ],
++    activeProviderId: "openai",
++    activeModel: "gpt-6-luna",
++  });
++  const sorted = JSON.stringify({ lead: [0], questions: [], todos: [], sections: [] });
++  const realFetch = window.fetch;
++  const fetchMock = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
++    const url = input instanceof Request ? input.url : String(input);
++    if (/:(?:11434|1234)\//.test(url)) throw new TypeError("Failed to fetch");
++    if (!url.startsWith("https://api.openai.com/")) return realFetch(input, init);
++    return Response.json(
++      url.endsWith("/models")
++        ? { data: [{ id: "gpt-6-luna" }, { id: "gpt-6-sol" }] }
++        : { choices: [{ finish_reason: "stop", message: { content: sorted } }] },
++    );
++  });
++  try {
++    await using screen = await render(<SorterSettingsPanel />);
++    await userEvent.click(screen.getByRole("button", { name: "Change model" }));
++    const model = screen.getByRole("combobox", { name: "Model" });
++    await expect.element(model).toHaveValue("gpt-6-luna");
++
++    await userEvent.fill(model, "sol");
++    await userEvent.click(page.getByRole("option", { name: "gpt-6-sol" }));
++    await userEvent.click(screen.getByRole("button", { name: "Try and use" }));
++    await expect.element(screen.getByText("gpt-6-sol with OpenAI")).toBeVisible();
++    expect(useSortedReplySettingsStore.getState()).toMatchObject({
++      activeProviderId: "openai",
++      activeModel: "gpt-6-sol",
++    });
++  } finally {
++    fetchMock.mockRestore();
++  }
++});
++
 +it("switches back to a saved key with one click", async () => {
 +  const openai = {
 +    id: "openai",
@@ -2225,7 +2525,7 @@ index 0000000000..fcc574a1d1
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx
 new file mode 100644
-index 0000000000..5a8492d73a
+index 0000000000..ea8b9b6c21
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/NeedsYouSheet.tsx
 @@ -0,0 +1,1564 @@
@@ -2272,6 +2572,7 @@ index 0000000000..5a8492d73a
 +import { SidebarMenuButton, SidebarMenuItem, useSidebarMobile } from "../../ui/sidebar";
 +import { Spinner } from "../../ui/spinner";
 +import { toastManager } from "../../ui/toast";
++import { AskAboutTodoButton, AskAboutTodoForm, AskedAboutTodo, useTodoAsk } from "./AskAboutTodo";
 +import { AskThread } from "./AskThread";
 +import { useShallow } from "zustand/react/shallow";
 +import { DeskDone } from "./DeskDone";
@@ -2303,6 +2604,7 @@ index 0000000000..5a8492d73a
 +import { plainText } from "./replyText.logic";
 +import type { SortedQuestion, SortedTodo } from "./sortedReply.logic";
 +import {
++  keysToSend,
 +  queuedItemsMessage,
 +  threadOpenCounts,
 +  uncommittedDraftItems,
@@ -2316,7 +2618,8 @@ index 0000000000..5a8492d73a
 +import { useSorterProblemCopy } from "./sorterProblemCopy";
 +import { SorterSettingsPanel } from "./SorterSettingsPanel";
 +import { TaskPlanControls, useToday } from "./TaskPlanControls";
-+import { useSendItems } from "./useSendItems";
++import { dismissItem, UNDO_DISMISS_MS } from "./declineTeller";
++import { useDismissItem } from "./useDismissItem";
 +import { useOpenThread, useThreadMessenger } from "./useThreadMessenger";
 +
 +type FilterKind = "all" | "questions" | "todos" | "ready";
@@ -2682,7 +2985,7 @@ index 0000000000..5a8492d73a
 +              <QuoteIcon aria-hidden="true" />
 +            </SharedTooltipTrigger>
 +          </span>
-+          <DismissItemButton onDismiss={() => onDismiss(entry)} />
++          <DismissItemButton item={entry.item} onDismiss={() => onDismiss(entry)} />
 +        </div>
 +      </div>
 +
@@ -2834,11 +3137,12 @@ index 0000000000..5a8492d73a
 +  readonly onDismiss: (entry: TodoThreadItem) => void;
 +}) {
 +  const gt = useGT();
-+  const { ref: threadRef, title: threadTitle } = thread;
++  const { ref: threadRef } = thread;
 +  const titleId = useId();
 +  const noteInputRef = useRef<HTMLInputElement>(null);
 +  const [showSource, setShowSource] = useState(false);
 +  const [editingNote, setEditingNote] = useState(false);
++  const ask = useTodoAsk();
 +  const { todo } = entry.item;
 +  const checked = Boolean(entry.state.ticked);
 +  const note = entry.state.note ?? "";
@@ -2896,11 +3200,17 @@ index 0000000000..5a8492d73a
 +                <InlineRichText text={todo.detail} copyableCode />
 +              </span>
 +            ) : null}
++            <AskedAboutTodo asked={entry.state.asked} />
 +            <MightNeedYouBadge unsure={todo.unsure} />
 +          </div>
 +        </div>
 +        <div className="ms-auto flex shrink-0 items-center gap-1">
-+          {checked ? null : <HandOverButton threadRef={threadRef} entries={[entry]} />}
++          {checked ? null : (
++            <>
++              <AskAboutTodoButton ask={ask} todo={todo} />
++              <HandOverButton threadRef={threadRef} entries={[entry]} />
++            </>
++          )}
 +          <TaskPlanControls
 +            title={plainText(todo.title)}
 +            plan={entry.state.plan ?? {}}
@@ -2944,9 +3254,14 @@ index 0000000000..5a8492d73a
 +              <QuoteIcon aria-hidden="true" />
 +            </SharedTooltipTrigger>
 +          </span>
-+          <DismissItemButton onDismiss={() => onDismiss(entry)} />
++          <DismissItemButton item={entry.item} onDismiss={() => onDismiss(entry)} />
 +        </div>
 +      </div>
++      {checked || !ask.open ? null : (
++        <div className="ps-7">
++          <AskAboutTodoForm ask={ask} threadRef={threadRef} itemKey={entry.key} todo={todo} />
++        </div>
++      )}
 +      {checked || todo.commands === undefined ? null : (
 +        <div className="ps-7">
 +          <ItemCommands
@@ -2962,7 +3277,6 @@ index 0000000000..5a8492d73a
 +            background={todo.background}
 +            renderMarkdown={(text) => <DeskMarkdown thread={thread} text={text} />}
 +          />
-+          <AskThread threadRef={threadRef} threadTitle={threadTitle} quote={todo.quote} />
 +        </div>
 +      ) : null}
 +      {checked && (editingNote || note.trim() !== "") ? (
@@ -3401,7 +3715,7 @@ index 0000000000..5a8492d73a
 +  const gt = useGT();
 +  const openThread = useOpenThread();
 +  const { cannotSend, send } = useThreadMessenger();
-+  const { sendItems } = useSendItems();
++  const dismissOne = useDismissItem();
 +  const { view, readerKey, query, projectKey } = useNeedsYouSheetStore();
 +  const byThread = useSortedReplyStore((state) => state.byThread);
 +  const repliesByThread = useSortedReplyStore(
@@ -3487,36 +3801,7 @@ index 0000000000..5a8492d73a
 +
 +  const handleDismissItem = (threadRef: ScopedThreadRef, item: ThreadItem) => {
 +    keepFocusNear();
-+    useSortedReplyStore.getState().dismiss(threadRef, item.key);
-+    const summary = plainText(
-+      item.item.kind === "question" ? item.item.question.question : item.item.todo.title,
-+    );
-+    const toastId = toastManager.add({
-+      type: "info",
-+      title: gt`Dismissed`,
-+      description: summary,
-+      timeout: 8_000,
-+      actionProps: {
-+        children: gt`Undo`,
-+        onClick: () => {
-+          toastManager.close(toastId);
-+          useSortedReplyStore.getState().reopen(threadRef, item.key);
-+        },
-+      },
-+      ...(cannotSend(threadRef) === null
-+        ? {
-+            data: {
-+              secondaryActionProps: {
-+                children: gt`Tell the agent`,
-+                onClick: () => {
-+                  toastManager.close(toastId);
-+                  sendItems(threadRef, [item], "declined");
-+                },
-+              },
-+            },
-+          }
-+        : {}),
-+    });
++    dismissOne(threadRef, item);
 +  };
 +
 +  const dismissMany = async () => {
@@ -3525,13 +3810,12 @@ index 0000000000..5a8492d73a
 +    const question = gt`${plural(
 +      { count },
 +      {
-+        one: part`Dismiss ${{ count }} open item? The agent is not told. You can reopen it in Done.`,
-+        other: part`Dismiss ${{ count }} open items? The agents are not told. You can reopen them in Done.`,
++        one: part`Dismiss ${{ count }} open item? The agent is told that you will not do it. You can reopen it in Done.`,
++        other: part`Dismiss ${{ count }} open items? Each agent gets one message that you will not do its items. You can reopen them in Done.`,
 +      },
 +    )}`;
 +    if (!(await requestConfirmDialog(question))) return;
-+    const store = useSortedReplyStore.getState();
-+    for (const { threadRef, key } of targets) store.dismiss(threadRef, key);
++    const told = targets.filter(({ threadRef, key }) => dismissItem(threadRef, key));
 +    const toastId = toastManager.add({
 +      type: "info",
 +      title: gt`${plural(
@@ -3541,7 +3825,23 @@ index 0000000000..5a8492d73a
 +          other: part`${{ count }} items dismissed`,
 +        },
 +      )}`,
-+      timeout: 8_000,
++      ...(told.length === 0
++        ? {}
++        : {
++            description: gt`The agents will be told.`,
++            data: {
++              secondaryActionProps: {
++                children: gt`Don't tell`,
++                onClick: () => {
++                  toastManager.close(toastId);
++                  for (const { threadRef, key } of told) {
++                    useSortedReplyStore.getState().keepFromAgent(threadRef, key);
++                  }
++                },
++              },
++            },
++          }),
++      timeout: UNDO_DISMISS_MS,
 +      actionProps: {
 +        children: gt`Undo`,
 +        onClick: () => {
@@ -3565,11 +3865,11 @@ index 0000000000..5a8492d73a
 +    }
 +    if (!useSortedReplyStore.getState().beginSend(threadRef)) return;
 +    clearErrorForKey(key);
-+    const keysToSend = entry.queuedItems.map((item) => item.key);
++    const keys = keysToSend(entry.items);
 +    void send(threadRef, text)
 +      .then((sent) => {
 +        if (sent) {
-+          useSortedReplyStore.getState().markSent(threadRef, keysToSend, new Date().toISOString());
++          useSortedReplyStore.getState().markSent(threadRef, keys, new Date().toISOString());
 +          return;
 +        }
 +        setErrorByKey((prev) => ({
@@ -3911,10 +4211,10 @@ index 0000000000..904c6a7668
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/SortedReplyContent.tsx b/apps/web/src/components/chat/sorted-reply/SortedReplyContent.tsx
 new file mode 100644
-index 0000000000..c7d9eba875
+index 0000000000..8e631aed48
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SortedReplyContent.tsx
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,436 @@
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import { MessageId, type ScopedThreadRef } from "@t3tools/contracts";
 +import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
@@ -3942,6 +4242,7 @@ index 0000000000..c7d9eba875
 +  useSortProgressStore,
 +} from "./sortNewReply";
 +import { useSorterHealthStore } from "./sorterHealth";
++import { userMessagesBefore } from "./userMessages";
 +import { useJumpToReplyItem } from "./useJumpToReplyItem";
 +
 +const READING_AFTER_MS = 2_000;
@@ -3956,15 +4257,7 @@ index 0000000000..c7d9eba875
 +  const index = visible.findIndex(
 +    ({ item }) => item.type === "assistant_message" && item.messageId === messageId,
 +  );
-+  if (index <= 0) return [];
-+  const messages: Array<string> = [];
-+  for (let i = Math.max(0, index - 12); i < index; i += 1) {
-+    const item = visible[i]?.item;
-+    if (item && item.type === "user_message" && typeof item.text === "string") {
-+      messages.push(item.text);
-+    }
-+  }
-+  return messages;
++  return userMessagesBefore(visible, index);
 +}
 +
 +function buildQuoteCitation(
@@ -4056,7 +4349,8 @@ index 0000000000..c7d9eba875
 +      />
 +    );
 +  }
-+  if (!canOperate || !shouldSortReply(message.text)) return original;
++  const lastUserMessage = recentUserMessagesBefore(threadRef, message.id).at(-1);
++  if (!canOperate || !shouldSortReply(message.text, lastUserMessage)) return original;
 +  if (!isLatest) {
 +    return (
 +      <OlderUnsortedReply
@@ -4714,10 +5008,10 @@ index 0000000000..3a445e5a5e
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/SortedReplyTray.tsx b/apps/web/src/components/chat/sorted-reply/SortedReplyTray.tsx
 new file mode 100644
-index 0000000000..be59c6a7d8
+index 0000000000..c05676653e
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SortedReplyTray.tsx
-@@ -0,0 +1,615 @@
+@@ -0,0 +1,600 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { part, plural, T, useGT } from "gt-react";
 +import { AlertCircleIcon, CheckIcon, ListChecksIcon, XIcon } from "lucide-react";
@@ -4730,10 +5024,10 @@ index 0000000000..be59c6a7d8
 +import { Badge } from "../../ui/badge";
 +import { Button } from "../../ui/button";
 +import { Spinner } from "../../ui/spinner";
-+import { toastManager } from "../../ui/toast";
 +import { ComposerBanner } from "../ComposerBanner";
 +import type { ComposerBannerStackItem } from "../ComposerBannerStack";
 +import { DismissItemButton } from "./DismissItemButton";
++import { useDismissItem } from "./useDismissItem";
 +import { InlineRichText } from "./InlineRichText";
 +import { plainText } from "./replyText.logic";
 +import {
@@ -5050,7 +5344,7 @@ index 0000000000..be59c6a7d8
 +                        >
 +                          {gt({ context: "verb, jump to a message" })`Jump`}
 +                        </Button>
-+                        <DismissItemButton onDismiss={() => onDismiss(entry)} />
++                        <DismissItemButton item={entry.item} onDismiss={() => onDismiss(entry)} />
 +                      </div>
 +                    </div>
 +                    {entry.late ? (
@@ -5100,6 +5394,7 @@ index 0000000000..be59c6a7d8
 +  onDismiss,
 +}: SortedReplyTrayProps): ComposerBannerStackItem | null {
 +  const gt = useGT();
++  const dismissItem = useDismissItem();
 +  const ownerDocument = useOwnerWindow().document;
 +  const panelId = useId();
 +  const [expanded, setExpanded] = useState(false);
@@ -5188,23 +5483,7 @@ index 0000000000..be59c6a7d8
 +      onDismiss(entry.key);
 +      return;
 +    }
-+    if (threadRef) {
-+      useSortedReplyStore.getState().dismiss(threadRef, entry.key);
-+      const summary = plainText(itemSummaryText(entry));
-+      const toastId = toastManager.add({
-+        type: "info",
-+        title: gt`Dismissed`,
-+        description: summary,
-+        timeout: 5_000,
-+        actionProps: {
-+          children: gt`Undo`,
-+          onClick: () => {
-+            toastManager.close(toastId);
-+            useSortedReplyStore.getState().reopen(threadRef, entry.key);
-+          },
-+        },
-+      });
-+    }
++    if (threadRef) dismissItem(threadRef, entry);
 +  };
 +
 +  const segments: Array<string> = [];
@@ -5335,10 +5614,11 @@ index 0000000000..be59c6a7d8
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/SortedReplyView.browser.test.tsx b/apps/web/src/components/chat/sorted-reply/SortedReplyView.browser.test.tsx
 new file mode 100644
-index 0000000000..1b3b6a1cfa
+index 0000000000..abbe5efe8a
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SortedReplyView.browser.test.tsx
-@@ -0,0 +1,449 @@
+@@ -0,0 +1,530 @@
++import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
 +import { userEvent } from "vite-plus/test/browser";
@@ -5346,7 +5626,7 @@ index 0000000000..1b3b6a1cfa
 +import "~/index.css";
 +
 +import { render } from "../../../../test/render";
-+import { itemKey, type StoredReply } from "./sortedReplyItems.logic";
++import { itemKey, itemsToTell, type StoredReply } from "./sortedReplyItems.logic";
 +import { useSortedReplyStore } from "./sortedReplyStore";
 +import { SortedReplyView } from "./SortedReplyView";
 +
@@ -5788,12 +6068,92 @@ index 0000000000..1b3b6a1cfa
 +  await userEvent.click(screen.getByRole("button", { name: /What changed/ }));
 +  await expect.element(screen.getByText("Null dates no longer throw.")).not.toBeInTheDocument();
 +});
++
++it("opens a box to ask about a task, keeps the words, and closes an asked task", async () => {
++  resetStore();
++  const reply = makeReply("m1");
++  useSortedReplyStore.getState().saveReply(threadRef, reply);
++
++  await using screen = await render(
++    <SortedReplyView
++      messageId={reply.messageId}
++      threadRef={threadRef}
++      reply={reply}
++      latestMessageId={reply.messageId}
++      renderMarkdown={renderMarkdown}
++    />,
++  );
++
++  const ask = screen.getByRole("button", {
++    name: /^Ask or comment: Rotate the staging export key/,
++  });
++  const box = screen.getByRole("textbox", { name: "Your question or comment about this task" });
++  await userEvent.click(ask);
++  await expect.element(box).toHaveFocus();
++  await userEvent.keyboard("Which key is this?{Escape}");
++  await expect.element(box).not.toBeInTheDocument();
++  await expect.element(ask).toHaveFocus();
++  await userEvent.click(ask);
++  await expect.element(box).toHaveValue("Which key is this?");
++
++  useSortedReplyStore
++    .getState()
++    .closeAsked(
++      threadRef,
++      itemKey(reply.messageId, "t-key"),
++      "Which vault is it in?",
++      "2026-12-23T11:00:00.000Z",
++    );
++  await expect.element(screen.getByText(/Which vault is it in\?/)).toBeVisible();
++  await expect.element(screen.getByText("Asked the agent")).toBeVisible();
++  const checkbox = screen.getByRole("checkbox", { name: /Rotate the staging export key/ });
++  await expect.element(checkbox).not.toBeInTheDocument();
++  await userEvent.click(screen.getByRole("button", { name: "Reopen" }));
++  await expect.element(checkbox).toHaveAttribute("aria-checked", "false");
++});
++
++it("tells the agent about every rejected item, and about older ones with one button", async () => {
++  resetStore();
++  const base = makeReply("m1");
++  const reply = {
++    ...base,
++    sorted: {
++      ...base.sorted,
++      todos: base.sorted.todos.flatMap((todo) => [
++        { ...todo, unsure: true },
++        { ...todo, id: "t-second", title: "Approve the plan" },
++      ]),
++    },
++  };
++  const store = useSortedReplyStore.getState();
++  store.saveReply(threadRef, reply);
++  const thread = () => useSortedReplyStore.getState().byThread[scopedThreadKey(threadRef)]!;
++
++  await using screen = await render(
++    <SortedReplyView
++      messageId={reply.messageId}
++      threadRef={threadRef}
++      reply={reply}
++      latestMessageId={reply.messageId}
++      renderMarkdown={renderMarkdown}
++    />,
++  );
++
++  const all = screen.getByRole("button", { name: "Tell the agent about all 2" });
++  await userEvent.click(screen.getByRole("button", { name: "I won't do this" }).first());
++  await userEvent.click(screen.getByRole("button", { name: "I won't do this" }).first());
++  expect(itemsToTell(thread())).toHaveLength(2);
++  await expect.element(all).not.toBeInTheDocument();
++
++  for (const { key } of itemsToTell(thread())) store.keepFromAgent(threadRef, key);
++  await expect.element(all).toBeVisible();
++});
 diff --git a/apps/web/src/components/chat/sorted-reply/SortedReplyView.tsx b/apps/web/src/components/chat/sorted-reply/SortedReplyView.tsx
 new file mode 100644
-index 0000000000..e1b8954a00
+index 0000000000..89af7d4418
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SortedReplyView.tsx
-@@ -0,0 +1,1734 @@
+@@ -0,0 +1,1764 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { part, plural, T, useGT } from "gt-react";
 +import {
@@ -5803,6 +6163,7 @@ index 0000000000..e1b8954a00
 +  CornerUpLeftIcon,
 +  ExternalLinkIcon,
 +  ForwardIcon,
++  MessageCircleQuestionIcon,
 +  MessageSquarePlusIcon,
 +  QuoteIcon,
 +} from "lucide-react";
@@ -5833,7 +6194,10 @@ index 0000000000..e1b8954a00
 +import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 +import { BackgroundThreadContext } from "../backgroundThread";
 +import { findRevealRef, MarkdownFindContext } from "../markdownFindContext";
++import { AskAboutTodoButton, AskAboutTodoForm, AskedAboutTodo, useTodoAsk } from "./AskAboutTodo";
++import { dismissItem } from "./declineTeller";
 +import { DeclineButton } from "./DeclineButton";
++import { DismissedNote, TellAgentButton } from "./DismissedItem";
 +import { DismissItemButton } from "./DismissItemButton";
 +import { HandOverButton } from "./HandOverButton";
 +import { InlineRichText } from "./InlineRichText";
@@ -6261,11 +6625,7 @@ index 0000000000..e1b8954a00
 +            <InlineRichText text={question.question} />
 +          </span>
 +          <span className="text-xs text-muted-foreground">
-+            {entry.state.declined ? (
-+              <T>Not needed, and the agent knows</T>
-+            ) : (
-+              <T>No longer needed</T>
-+            )}
++            <DismissedNote entry={entry} />
 +          </span>
 +          {askedAgain ? (
 +            <AskedAgainTag
@@ -6277,9 +6637,7 @@ index 0000000000..e1b8954a00
 +        </div>
 +        {!readOnly ? (
 +          <div className="flex shrink-0 flex-wrap items-center gap-1 pointer-coarse:gap-2.5">
-+            {entry.state.declined ? null : (
-+              <DeclineButton threadRef={threadRef} entry={entry} onDeclined={onDeclined} />
-+            )}
++            <TellAgentButton threadRef={threadRef} entry={entry} onDeclined={onDeclined} />
 +            <Button size="xs" variant="ghost-muted" data-sorted-reopen="true" onClick={onReopen}>
 +              {gt({ context: "verb, reopen a dismissed or settled item" })`Reopen`}
 +            </Button>
@@ -6320,7 +6678,7 @@ index 0000000000..e1b8954a00
 +              <Button size="xs" variant="ghost-muted" data-sorted-reopen="true" onClick={onReopen}>
 +                {gt({ context: "verb, reopen a dismissed or settled item" })`Reopen`}
 +              </Button>
-+              <DismissItemButton onDismiss={onDismiss} />
++              <DismissItemButton item={entry.item} onDismiss={onDismiss} />
 +            </div>
 +          ) : null}
 +        </div>
@@ -6374,7 +6732,7 @@ index 0000000000..e1b8954a00
 +                ? gt({ context: "button, edit an answer" })`Change`
 +                : gt({ context: "button, open a question to answer it" })`Answer`}
 +            </Button>
-+            <DismissItemButton onDismiss={onDismiss} />
++            <DismissItemButton item={entry.item} onDismiss={onDismiss} />
 +          </div>
 +        ) : null}
 +      </div>
@@ -6412,7 +6770,7 @@ index 0000000000..e1b8954a00
 +            onToggleSource={() => setShowSource((value) => !value)}
 +            onQuoteToChat={onQuoteToChat}
 +          />
-+          <DismissItemButton onDismiss={onDismiss} />
++          <DismissItemButton item={entry.item} onDismiss={onDismiss} />
 +        </div>
 +      </div>
 +
@@ -6581,7 +6939,6 @@ index 0000000000..e1b8954a00
 +  onReopen,
 +  onHandedOver,
 +  onJumpToMessage,
-+  onQuoteToChat,
 +}: {
 +  readonly renderMarkdown: (text: string) => ReactNode;
 +  readonly threadRef: ScopedThreadRef;
@@ -6595,7 +6952,6 @@ index 0000000000..e1b8954a00
 +  readonly onReopen: () => void;
 +  readonly onHandedOver: () => void;
 +  readonly onJumpToMessage?: ((messageId: string, key?: string) => void) | undefined;
-+  readonly onQuoteToChat?: ((quote: string) => void) | undefined;
 +}) {
 +  const gt = useGT();
 +  const labelId = useId();
@@ -6603,6 +6959,7 @@ index 0000000000..e1b8954a00
 +  const noteInputRef = useRef<HTMLInputElement>(null);
 +  const [showSource, setShowSource] = useState(false);
 +  const [editingNote, setEditingNote] = useState(false);
++  const ask = useTodoAsk();
 +  const { todo } = entry.item;
 +  const askedAgain = entry.status === "asked-again";
 +  const status = effectiveItemStatus(entry);
@@ -6614,27 +6971,37 @@ index 0000000000..e1b8954a00
 +    noteInputRef.current?.focus();
 +  };
 +
-+  if (status === "sent" && entry.state.handedOver) {
++  if (status === "sent" && (entry.state.handedOver || entry.state.leftWithAsk)) {
 +    return (
 +      <div
 +        data-sorted-todo-key={entry.key}
-+        data-sorted-item-status="handed-over"
++        data-sorted-item-status={entry.state.handedOver ? "handed-over" : "asked"}
 +        className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5 px-4 py-2"
 +      >
 +        <div className="flex min-w-0 flex-1 basis-48 items-start gap-2.5">
 +          <span className="flex h-5 w-4 shrink-0 items-center justify-center">
-+            <ForwardIcon aria-hidden="true" className="size-4 text-muted-foreground" />
++            {entry.state.handedOver ? (
++              <ForwardIcon aria-hidden="true" className="size-4 text-muted-foreground" />
++            ) : (
++              <MessageCircleQuestionIcon
++                aria-hidden="true"
++                className="size-4 text-muted-foreground"
++              />
++            )}
 +          </span>
-+          <span
-+            className="min-w-0 flex-1 wrap-anywhere text-sm text-muted-foreground"
-+            dir={textDirection(todo.title)}
-+          >
-+            <InlineRichText text={todo.title} />
-+          </span>
++          <div className="min-w-0 flex-1">
++            <span
++              className="block wrap-anywhere text-sm text-muted-foreground"
++              dir={textDirection(todo.title)}
++            >
++              <InlineRichText text={todo.title} />
++            </span>
++            {entry.state.leftWithAsk ? <AskedAboutTodo asked={entry.state.asked} /> : null}
++          </div>
 +        </div>
 +        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
 +          <Badge variant="secondary" size="sm">
-+            <T>Handed to the agent</T>
++            {entry.state.handedOver ? <T>Handed to the agent</T> : <T>Asked the agent</T>}
 +          </Badge>
 +          {readOnly ? null : (
 +            <Button size="xs" variant="ghost-muted" data-sorted-reopen="true" onClick={onReopen}>
@@ -6714,11 +7081,7 @@ index 0000000000..e1b8954a00
 +            <InlineRichText text={todo.title} />
 +          </span>
 +          <span className="text-xs text-muted-foreground">
-+            {entry.state.declined ? (
-+              <T>Not needed, and the agent knows</T>
-+            ) : (
-+              <T>No longer needed</T>
-+            )}
++            <DismissedNote entry={entry} />
 +          </span>
 +          {askedAgain ? (
 +            <AskedAgainTag
@@ -6730,9 +7093,7 @@ index 0000000000..e1b8954a00
 +        </div>
 +        {!readOnly ? (
 +          <div className="flex shrink-0 flex-wrap items-center gap-1 pointer-coarse:gap-2.5">
-+            {entry.state.declined ? null : (
-+              <DeclineButton threadRef={threadRef} entry={entry} onDeclined={onHandedOver} />
-+            )}
++            <TellAgentButton threadRef={threadRef} entry={entry} onDeclined={onHandedOver} />
 +            <Button size="xs" variant="ghost-muted" data-sorted-reopen="true" onClick={onReopen}>
 +              {gt({ context: "verb, reopen a dismissed or settled item" })`Reopen`}
 +            </Button>
@@ -6773,7 +7134,7 @@ index 0000000000..e1b8954a00
 +              <Button size="xs" variant="ghost-muted" data-sorted-reopen="true" onClick={onReopen}>
 +                {gt({ context: "verb, reopen a dismissed or settled item" })`Reopen`}
 +              </Button>
-+              <DismissItemButton onDismiss={onDismiss} />
++              <DismissItemButton item={entry.item} onDismiss={onDismiss} />
 +            </div>
 +          ) : null}
 +        </div>
@@ -6831,6 +7192,7 @@ index 0000000000..e1b8954a00
 +                <InlineRichText text={todo.detail} copyableCode />
 +              </span>
 +            ) : null}
++            <AskedAboutTodo asked={entry.state.asked} />
 +            <MightNeedYouBadge unsure={todo.unsure} />
 +          </div>
 +        </div>
@@ -6844,7 +7206,14 @@ index 0000000000..e1b8954a00
 +              />
 +            ) : null}
 +            {checked ? null : (
-+              <HandOverButton threadRef={threadRef} entries={[entry]} onHandedOver={onHandedOver} />
++              <>
++                <AskAboutTodoButton ask={ask} todo={todo} />
++                <HandOverButton
++                  threadRef={threadRef}
++                  entries={[entry]}
++                  onHandedOver={onHandedOver}
++                />
++              </>
 +            )}
 +            {checked && !editingNote ? (
 +              <SharedTooltipTrigger
@@ -6865,12 +7234,22 @@ index 0000000000..e1b8954a00
 +              quote={todo.quote}
 +              showSource={showSource}
 +              onToggleSource={() => setShowSource((value) => !value)}
-+              onQuoteToChat={onQuoteToChat}
 +            />
-+            <DismissItemButton onDismiss={onDismiss} />
++            <DismissItemButton item={entry.item} onDismiss={onDismiss} />
 +          </div>
 +        ) : null}
 +      </div>
++      {readOnly || checked || !ask.open ? null : (
++        <div className="ps-7">
++          <AskAboutTodoForm
++            ask={ask}
++            threadRef={threadRef}
++            itemKey={entry.key}
++            todo={todo}
++            onAsked={onHandedOver}
++          />
++        </div>
++      )}
 +      {checked || todo.commands === undefined ? null : (
 +        <div className="ps-7">
 +          <ItemCommands commands={todo.commands} renderMarkdown={renderMarkdown} />
@@ -6965,6 +7344,9 @@ index 0000000000..e1b8954a00
 +  const questionItems = replyItems.filter(isQuestionThreadItem);
 +  const todoItems = replyItems.filter(isTodoThreadItem);
 +  const openTodos = todoItems.filter(({ status }) => status === "open");
++  const untold = [...questionItems, ...todoItems].filter(
++    ({ status, state }) => status === "dismissed" && !state.tellAgent,
++  );
 +  const itemsByKey = new Map(allItems.map((entry) => [entry.key, entry] as const));
 +
 +  const resolvedOpenKey =
@@ -7188,11 +7570,12 @@ index 0000000000..e1b8954a00
 +    focusNextAfterAnswer(nextKey);
 +  };
 +
-+  const handleDismissQuestion = (key: string) => {
++  const handleDismissQuestion = (entry: ThreadItem) => {
++    const { key } = entry;
 +    const wasOpen = activeQuestionKey === key;
 +    const nextKey = wasOpen ? nextUnansweredQuestionKey(key) : activeQuestionKey;
 +    flushSync(() => {
-+      useSortedReplyStore.getState().dismiss(threadRef, key);
++      dismissItem(threadRef, entry.key);
 +      if (wasOpen) setOpenQuestionKey(nextKey);
 +    });
 +    const escaped = escapeSelectorValue(key);
@@ -7214,9 +7597,10 @@ index 0000000000..e1b8954a00
 +    }
 +  };
 +
-+  const handleDismissTodo = (key: string) => {
++  const handleDismissTodo = (entry: ThreadItem) => {
++    const { key } = entry;
 +    flushSync(() => {
-+      useSortedReplyStore.getState().dismiss(threadRef, key);
++      dismissItem(threadRef, entry.key);
 +    });
 +    const escaped = escapeSelectorValue(key);
 +    ensureFocusNotDropped(`[data-sorted-todo-key="${escaped}"] [data-sorted-reopen="true"]`);
@@ -7395,7 +7779,7 @@ index 0000000000..e1b8954a00
 +                        useSortedReplyStore.getState().unqueue(threadRef, entry.key)
 +                      }
 +                      onFinishMultiple={() => handleFinishMultiple(entry.key)}
-+                      onDismiss={() => handleDismissQuestion(entry.key)}
++                      onDismiss={() => handleDismissQuestion(entry)}
 +                      onReopen={() => handleReopenQuestion(entry.key)}
 +                      onDeclined={() =>
 +                        ensureFocusNotDropped(
@@ -7430,6 +7814,13 @@ index 0000000000..e1b8954a00
 +                    onHandedOver={() => ensureFocusNotDropped('[data-sorted-reopen="true"]')}
 +                  />
 +                ) : null}
++                {!readOnly && untold.length > 1 ? (
++                  <DeclineButton
++                    threadRef={threadRef}
++                    entries={untold}
++                    onDeclined={() => ensureFocusNotDropped('[data-sorted-reopen="true"]')}
++                  />
++                ) : null}
 +              </div>
 +              <div className="pb-1.5">
 +                {todoItems.map((entry) => {
@@ -7454,11 +7845,10 @@ index 0000000000..e1b8954a00
 +                      onNoteChange={(note) =>
 +                        useSortedReplyStore.getState().setTodoNote(threadRef, entry.key, note)
 +                      }
-+                      onDismiss={() => handleDismissTodo(entry.key)}
++                      onDismiss={() => handleDismissTodo(entry)}
 +                      onReopen={() => handleReopenTodo(entry.key)}
 +                      onHandedOver={() => handleHandedOver(entry.key)}
 +                      onJumpToMessage={onJumpToMessage}
-+                      onQuoteToChat={onQuoteToChat}
 +                    />
 +                  );
 +                })}
@@ -7530,10 +7920,10 @@ index 0000000000..e1b8954a00
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/SorterKeySetup.tsx b/apps/web/src/components/chat/sorted-reply/SorterKeySetup.tsx
 new file mode 100644
-index 0000000000..d5e3aad918
+index 0000000000..394611ebd1
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SorterKeySetup.tsx
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,315 @@
 +import { T, useGT } from "gt-react";
 +import { ExternalLinkIcon, EyeIcon, EyeOffIcon } from "lucide-react";
 +import { useId, useState } from "react";
@@ -7612,7 +8002,7 @@ index 0000000000..d5e3aad918
 +  );
 +}
 +
-+function useConnect() {
++export function useConnect() {
 +  const [state, setState] = useState<{
 +    readonly profile: SorterProviderProfile;
 +    readonly models: ReadonlyArray<SorterModel> | null;
@@ -7719,15 +8109,21 @@ index 0000000000..d5e3aad918
 +        ) : null}
 +        <Button size="sm" disabled={!canConnect} onClick={submit}>
 +          {connecting ? <Spinner size="xs" aria-hidden="true" /> : null}
-+          <T>Connect</T>
++          {saved && typedKey.trim() === "" ? <T>Show models</T> : <T>Connect</T>}
 +        </Button>
 +      </div>
-+      <Connected state={state} />
++      <Connected state={state} current={saved?.models[0]} />
 +    </div>
 +  );
 +}
 +
-+function Connected({ state }: { readonly state: ReturnType<typeof useConnect>["state"] }) {
++export function Connected({
++  state,
++  current,
++}: {
++  readonly state: ReturnType<typeof useConnect>["state"];
++  readonly current?: string | undefined;
++}) {
 +  if (state === null) return null;
 +  if (state.problem !== null) {
 +    return <SorterProblemNote problem={state.problem} profile={state.profile} model="" />;
@@ -7736,21 +8132,31 @@ index 0000000000..d5e3aad918
 +  if (state.models.length === 0) {
 +    return <SorterProblemNote problem={{ code: "no-models" }} profile={state.profile} model="" />;
 +  }
-+  return <ConnectedModels key={state.profile.id} profile={state.profile} models={state.models} />;
++  return (
++    <ConnectedModels
++      key={state.profile.id}
++      profile={state.profile}
++      models={state.models}
++      current={current}
++    />
++  );
 +}
 +
 +function ConnectedModels({
 +  profile,
 +  models,
++  current,
 +}: {
 +  readonly profile: SorterProviderProfile;
 +  readonly models: ReadonlyArray<SorterModel>;
++  readonly current: string | undefined;
 +}) {
 +  return (
 +    <TryAndUse
 +      profile={profile}
 +      models={models}
 +      recommended={suggestedModel(serviceForUrl(profile.baseUrl), models)}
++      current={current ?? null}
 +      tryout={useTryout()}
 +    />
 +  );
@@ -8239,10 +8645,10 @@ index 0000000000..2b8b5a755b
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/SorterSettingsPanel.tsx b/apps/web/src/components/chat/sorted-reply/SorterSettingsPanel.tsx
 new file mode 100644
-index 0000000000..79254f75ea
+index 0000000000..0b8e0806dc
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SorterSettingsPanel.tsx
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,426 @@
 +import { part, plural, T, useGT } from "gt-react";
 +import {
 +  CheckCircle2Icon,
@@ -8250,6 +8656,7 @@ index 0000000000..79254f75ea
 +  CpuIcon,
 +  KeyRoundIcon,
 +  MonitorIcon,
++  PlugIcon,
 +  ServerIcon,
 +} from "lucide-react";
 +import { useEffect, useId, useState, type ReactNode } from "react";
@@ -8260,7 +8667,7 @@ index 0000000000..79254f75ea
 +import { useNeedsYouSheetStore } from "./needsYouStore";
 +import { automaticLocalModel, isCloudModelName, serviceForUrl } from "./sorterCatalogue";
 +import { needsSetup, setSorterProblem, useSorterHealthStore } from "./sorterHealth";
-+import { KeySetup, ServerSetup } from "./SorterKeySetup";
++import { Connected, KeySetup, ServerSetup, useConnect } from "./SorterKeySetup";
 +import {
 +  LM_STUDIO_PROVIDER,
 +  LocalSetup,
@@ -8273,12 +8680,15 @@ index 0000000000..79254f75ea
 +import {
 +  DEFAULT_OLLAMA_PROVIDER,
 +  resolveActiveSorterProfile,
++  T3_CODE_PROVIDER,
 +  useSortedReplySettingsStore,
 +  type SorterProviderProfile,
 +} from "./sortedReplySettings";
++import { T3CodeSetup } from "./T3CodeSetup";
++import { useT3CodeModels } from "./useT3CodeModels";
 +import { DestinationNote, SorterProblemNote, TryoutResult, useTryout } from "./SorterTryout";
 +
-+type Choice = "ollama" | "lm-studio" | "key" | "server";
++type Choice = "t3-code" | "ollama" | "lm-studio" | "key" | "server";
 +
 +function LocalStatus({ server }: { readonly server: LocalServer }) {
 +  const gt = useGT();
@@ -8367,7 +8777,13 @@ index 0000000000..79254f75ea
 +  );
 +}
 +
-+function CurrentSorter({ automatic }: { readonly automatic: string | null }) {
++function CurrentSorter({
++  automatic,
++  onChangeT3CodeModel,
++}: {
++  readonly automatic: string | null;
++  readonly onChangeT3CodeModel: () => void;
++}) {
 +  const gt = useGT();
 +  const settings = useSortedReplySettingsStore();
 +  const problem = useSorterHealthStore((state) => state.problem);
@@ -8375,6 +8791,7 @@ index 0000000000..79254f75ea
 +  const waiting = useSorterHealthStore((state) => Object.keys(state.waiting).length);
 +  const { provider, model } = resolveActiveSorterProfile(settings);
 +  const { state, run } = useTryout();
++  const choosing = useConnect();
 +  const shownModel = model === "" ? (automatic ?? "") : model;
 +  const shownProblem = model === "" && needsSetup(problem) ? null : problem;
 +  if (shownModel === "" && shownProblem === null) return null;
@@ -8405,17 +8822,34 @@ index 0000000000..79254f75ea
 +              )}
 +            </p>
 +          </div>
-+          <Button
-+            size="xs"
-+            variant="outline"
-+            disabled={state.status === "running"}
-+            onClick={() => void run(provider, shownModel)}
-+          >
-+            {state.status === "running" ? <Spinner size="xs" aria-hidden="true" /> : null}
-+            <T>Try a sample</T>
-+          </Button>
++          <div className="flex shrink-0 items-center gap-1.5">
++            <Button
++              size="xs"
++              variant="outline"
++              aria-expanded={choosing.state !== null}
++              disabled={choosing.connecting}
++              onClick={() => {
++                if (provider.kind === "t3-code") onChangeT3CodeModel();
++                else if (choosing.state === null) void choosing.connect(provider);
++                else choosing.reset();
++              }}
++            >
++              {choosing.connecting ? <Spinner size="xs" aria-hidden="true" /> : null}
++              <T>Change model</T>
++            </Button>
++            <Button
++              size="xs"
++              variant="outline"
++              disabled={state.status === "running"}
++              onClick={() => void run(provider, shownModel)}
++            >
++              {state.status === "running" ? <Spinner size="xs" aria-hidden="true" /> : null}
++              <T>Try a sample</T>
++            </Button>
++          </div>
 +        </div>
 +      ) : null}
++      <Connected state={choosing.state} current={shownModel} />
 +      {waiting > 0 ? (
 +        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
 +          <span>
@@ -8505,22 +8939,29 @@ index 0000000000..79254f75ea
 +    providers.find((entry) => entry.id === DEFAULT_OLLAMA_PROVIDER.id) ?? DEFAULT_OLLAMA_PROVIDER;
 +  const ollama = useLocalServer(savedOllama);
 +  const lmStudio = useLocalServer(LM_STUDIO_PROVIDER);
++  const t3Code = useT3CodeModels();
++  const automaticOllama = ollama.status === "ready" ? automaticLocalModel(ollama.models) : null;
++  const automaticT3Code = t3Code.available ? t3Code.nameOf(t3Code.selection) : null;
 +  const automatic =
-+    activeProviderId === savedOllama.id && ollama.status === "ready"
-+      ? automaticLocalModel(ollama.models)
-+      : null;
++    activeProviderId === savedOllama.id
++      ? automaticOllama
++      : activeProviderId === T3_CODE_PROVIDER.id
++        ? automaticT3Code
++        : null;
 +  const working = problem === null && (activeModel !== "" || automatic !== null);
 +  const [opened, setOpened] = useState<Choice | null | undefined>(undefined);
 +  const [lastSuggested, setLastSuggested] = useState<Choice | null>(null);
 +  const suggested: Choice | null = working
 +    ? null
-+    : ollama.status === "checking"
-+      ? null
-+      : ollama.status === "problem" &&
-+          ollama.problem.code === "not-running" &&
-+          lmStudio.status === "ready"
-+        ? "lm-studio"
-+        : "ollama";
++    : t3Code.available && savedOllama.models.length === 0
++      ? "t3-code"
++      : ollama.status === "checking"
++        ? null
++        : ollama.status === "problem" &&
++            ollama.problem.code === "not-running" &&
++            lmStudio.status === "ready"
++          ? "lm-studio"
++          : "ollama";
 +  if (suggested !== null && suggested !== lastSuggested) setLastSuggested(suggested);
 +  const choice = opened === undefined ? (suggested ?? lastSuggested) : opened;
 +  const row = (id: Choice) => ({
@@ -8540,12 +8981,35 @@ index 0000000000..79254f75ea
 +
 +  return (
 +    <div className="flex flex-col gap-4">
-+      <CurrentSorter automatic={automatic} />
++      <CurrentSorter
++        key={activeProviderId}
++        automatic={automatic}
++        onChangeT3CodeModel={() => setOpened("t3-code")}
++      />
 +      <section>
 +        <h3 className="mb-2 text-sm font-medium text-foreground">
 +          {working ? <T>Use something else</T> : <T>Choose where sorting runs</T>}
 +        </h3>
 +        <div className="overflow-hidden rounded-xl border border-border/80">
++          <ChoiceRow
++            icon={<PlugIcon />}
++            title={gt`A model you already use in T3 Code`}
++            facts={gt`Claude, Codex and your other connected accounts. No key and no download. Sorting counts towards that account's limits.`}
++            status={
++              t3Code.available ? (
++                <Badge variant="success" size="sm">
++                  <T>Connected</T>
++                </Badge>
++              ) : (
++                <Badge variant="secondary" size="sm">
++                  <T>Nothing connected</T>
++                </Badge>
++              )
++            }
++            {...row("t3-code")}
++          >
++            <T3CodeSetup />
++          </ChoiceRow>
 +          <ChoiceRow
 +            icon={<MonitorIcon />}
 +            title={gt`Ollama, on this computer`}
@@ -8613,10 +9077,10 @@ index 0000000000..79254f75ea
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/SorterTryout.tsx b/apps/web/src/components/chat/sorted-reply/SorterTryout.tsx
 new file mode 100644
-index 0000000000..8ad4a888de
+index 0000000000..eecb5583f3
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SorterTryout.tsx
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,306 @@
 +import { part, plural, T, useGT } from "gt-react";
 +import { CheckCircle2Icon, SquareIcon, TriangleAlertIcon } from "lucide-react";
 +import { useState } from "react";
@@ -8642,6 +9106,7 @@ index 0000000000..8ad4a888de
 +import type { SorterProviderProfile } from "./sortedReplySettings";
 +import { useSortedReplySettingsStore } from "./sortedReplySettings";
 +import { sortWaitingReplies } from "./sortNewReply";
++import { useT3CodeModels } from "./useT3CodeModels";
 +
 +export function SorterProblemNote({
 +  problem,
@@ -8736,6 +9201,12 @@ index 0000000000..8ad4a888de
 +  );
 +}
 +
++function T3CodeDestinationNote() {
++  const gt = useGT();
++  const { accountOf, selection } = useT3CodeModels();
++  return gt`Each finished reply goes to ${{ place: accountOf(selection.instanceId) }}, with the project name, the thread title, some of your recent messages, and the open questions and tasks from that thread.`;
++}
++
 +export function DestinationNote({
 +  profile,
 +  cloudModel,
@@ -8744,12 +9215,13 @@ index 0000000000..8ad4a888de
 +  readonly cloudModel: boolean;
 +}) {
 +  const gt = useGT();
++  if (profile.kind === "t3-code") return <T3CodeDestinationNote />;
 +  const destination = replyDestination({ ...profile, cloudModel });
 +  if (destination.kind === "this-computer") {
 +    return <T>Your replies stay on this computer.</T>;
 +  }
 +  const place = destination.kind === "service" ? destination.name : destination.host;
-+  return gt`Each finished reply goes to ${{ place }}, with the project name, the thread title and your last message.`;
++  return gt`Each finished reply goes to ${{ place }}, with the project name, the thread title, some of your recent messages, and the open questions and tasks from that thread.`;
 +}
 +
 +export type TryoutState =
@@ -8765,12 +9237,13 @@ index 0000000000..8ad4a888de
 +    const result = await sortSample(profile, model);
 +    if (!result.ok) {
 +      setState({ status: "failed", model, problem: result.problem });
-+      return;
++      return false;
 +    }
 +    useSortedReplySettingsStore.getState().connect(profile, model);
 +    setSorterProblem(null);
 +    sortWaitingReplies();
 +    setState({ status: "done", model, result: result.value });
++    return true;
 +  };
 +  return { state, run, reset: () => setState({ status: "idle" }) };
 +}
@@ -8779,16 +9252,19 @@ index 0000000000..8ad4a888de
 +  profile,
 +  models,
 +  recommended,
++  current = null,
 +  tryout: { state, run, reset },
 +}: {
 +  readonly profile: SorterProviderProfile;
 +  readonly models: ReadonlyArray<SorterModel>;
 +  readonly recommended: string | null;
++  readonly current?: string | null;
 +  readonly tryout: ReturnType<typeof useTryout>;
 +}) {
 +  const gt = useGT();
 +  const [picked, setPicked] = useState<string | null>(null);
-+  const model = picked ?? (state.status === "idle" ? recommended : state.model) ?? "";
++  const first = models.some(({ id }) => id === current) ? current : recommended;
++  const model = picked ?? (state.status === "idle" ? first : state.model) ?? "";
 +  const running = state.status === "running";
 +  return (
 +    <div className="flex flex-col gap-2.5">
@@ -8908,6 +9384,115 @@ index 0000000000..8ad4a888de
 +          </p>
 +        ) : null}
 +      </div>
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/chat/sorted-reply/T3CodeSetup.tsx b/apps/web/src/components/chat/sorted-reply/T3CodeSetup.tsx
+new file mode 100644
+index 0000000000..f35f098d0d
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/T3CodeSetup.tsx
+@@ -0,0 +1,103 @@
++import type { ModelSelection } from "@t3tools/contracts";
++import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
++import { T, useGT } from "gt-react";
++import { useState } from "react";
++import { serverEnvironment } from "~/state/server";
++import { useAtomCommand } from "~/state/use-atom-command";
++import { Button } from "../../ui/button";
++import { Spinner } from "../../ui/spinner";
++import { toastManager } from "../../ui/toast";
++import { ProviderModelPicker } from "../ProviderModelPicker";
++import { TraitsPicker } from "../TraitsPicker";
++import { T3_CODE_PROVIDER } from "./sortedReplySettings";
++import { TryoutResult, useTryout } from "./SorterTryout";
++import { useT3CodeModels } from "./useT3CodeModels";
++
++export function T3CodeSetup() {
++  const gt = useGT();
++  const models = useT3CodeModels();
++  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
++  const [picked, setPicked] = useState<ModelSelection | null>(null);
++  const [busy, setBusy] = useState(false);
++  const { state, run, reset } = useTryout();
++  const { environmentId, entries, saved } = models;
++  const selection = picked ?? models.selection;
++  const entry = entries.find(({ instanceId }) => instanceId === selection.instanceId);
++
++  if (environmentId === null || !models.available || entry === undefined) {
++    return (
++      <p className="text-sm text-pretty text-muted-foreground">
++        <T>
++          No connected account can sort yet. Connect Claude, Codex or another provider in Settings,
++          under Providers.
++        </T>
++      </p>
++    );
++  }
++
++  const save = async (next: ModelSelection | null) => {
++    const result = await updateSettings({
++      environmentId,
++      input: { patch: { speechPostProcessingModelSelection: next } },
++    });
++    if (result._tag === "Success") return true;
++    toastManager.add({
++      type: "error",
++      title: gt`Model not saved`,
++      description: gt`T3 Code could not save this choice. Try again.`,
++    });
++    return false;
++  };
++  const pick = (next: ModelSelection) => {
++    setPicked(next);
++    reset();
++  };
++  const tryAndUse = async () => {
++    setBusy(true);
++    if (picked === null || (await save(picked))) {
++      const worked = await run(T3_CODE_PROVIDER, models.nameOf(selection));
++      if (!worked && picked !== null) await save(saved);
++    }
++    setBusy(false);
++  };
++
++  return (
++    <div className="flex flex-col gap-2.5">
++      <div className="flex flex-wrap items-center gap-2">
++        <ProviderModelPicker
++          environmentId={environmentId}
++          activeInstanceId={selection.instanceId}
++          model={selection.model}
++          lockedProvider={null}
++          instanceEntries={entries}
++          modelOptionsByInstance={models.optionsFor(selection.instanceId, selection.model)}
++          triggerClassName="min-w-0 max-w-full border border-input"
++          disabled={busy}
++          onInstanceModelChange={(instanceId, model) =>
++            pick(pickModelSelection(selection, instanceId, model))
++          }
++        />
++        <TraitsPicker
++          provider={entry.driverKind}
++          models={entry.models}
++          model={selection.model}
++          modelOptions={selection.options ?? []}
++          allowPromptInjectedEffort={false}
++          triggerClassName="border border-input"
++          onModelOptionsChange={(options) =>
++            pick(createModelSelection(selection.instanceId, selection.model, options))
++          }
++        />
++        <Button size="sm" className="ms-auto" disabled={busy} onClick={() => void tryAndUse()}>
++          {busy ? <Spinner size="xs" aria-hidden="true" /> : null}
++          {busy ? <T>Sorting a sample...</T> : <T>Try and use</T>}
++        </Button>
++      </div>
++      <p className="text-xs text-pretty text-muted-foreground">
++        {gt`Each finished reply goes to ${{ account: models.accountOf(selection.instanceId) }}, with the project name, the thread title, some of your recent messages, and the open questions and tasks from that thread. If that account is signed out or at its limit, T3 Code uses another connected account.`}{" "}
++        <T>Voice dictation cleanup in T3 Code uses the same model.</T>
++      </p>
++      <TryoutResult state={state} profile={T3_CODE_PROVIDER} />
 +    </div>
 +  );
 +}
@@ -9154,10 +9739,10 @@ index 0000000000..1e4070a4cd
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/backgroundReplySorter.ts b/apps/web/src/components/chat/sorted-reply/backgroundReplySorter.ts
 new file mode 100644
-index 0000000000..42005ae3e2
+index 0000000000..4b51570355
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/backgroundReplySorter.ts
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,281 @@
 +import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 +import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
@@ -9176,11 +9761,12 @@ index 0000000000..42005ae3e2
 +import { shouldSortReply } from "./sortedReply.logic";
 +import { repliesLoaded, useSortedReplyStore } from "./sortedReplyStore";
 +import { followThreads } from "./followThreads";
++import { startDeclineTeller } from "./declineTeller";
 +import { startSorterMonitor } from "./sorterMonitor";
-+import { promoteThreadSorts, sortNewReply } from "./sortNewReply";
++import { userMessagesBefore } from "./userMessages";
++import { keepShortReply, promoteThreadSorts, sortNewReply } from "./sortNewReply";
 +
 +const LOAD_TIMEOUT_MS = 15_000;
-+const MAX_SHORT_REPLY_CHARS = 700;
 +const FOLLOW_DELAY_MS = 500;
 +
 +interface CompletedSnapshot {
@@ -9291,31 +9877,14 @@ index 0000000000..42005ae3e2
 +      if (activeThreadKey() === key && document.hasFocus()) {
 +        useDeskStore.getState().markSeen([replyKey(key, latestAssistant.id)], true);
 +      }
-+      if (!shouldSortReply(latestAssistant.text)) {
-+        const { id: messageId, createdAt, text } = latestAssistant;
-+        if (text.trim() !== "") {
-+          useDeskStore.getState().addShortReply({
-+            threadKey: key,
-+            messageId,
-+            createdAt,
-+            text:
-+              text.length > MAX_SHORT_REPLY_CHARS
-+                ? `${text.slice(0, MAX_SHORT_REPLY_CHARS)}…`
-+                : text,
-+          });
-+        }
++      const userMessages = userMessagesBefore(visible, latestAssistantIndex);
++      if (!shouldSortReply(latestAssistant.text, userMessages.at(-1))) {
++        keepShortReply(key, latestAssistant);
 +        return;
 +      }
 +      const stored = useSortedReplyStore.getState().byThread[key]?.replies[latestAssistant.id];
 +      if (stored !== undefined) return;
 +
-+      const userMessages: Array<string> = [];
-+      for (let i = Math.max(0, latestAssistantIndex - 12); i < latestAssistantIndex; i += 1) {
-+        const item = visible[i]?.item;
-+        if (item && item.type === "user_message" && typeof item.text === "string") {
-+          userMessages.push(item.text);
-+        }
-+      }
 +      const priority = activeThreadKey() === key ? "high" : "background";
 +      void sortNewReply(threadRef, latestAssistant, { priority, userMessages });
 +    };
@@ -9442,15 +10011,136 @@ index 0000000000..42005ae3e2
 +  });
 +
 +  const stopMonitor = startSorterMonitor();
++  const stopTeller = startDeclineTeller(registry);
 +
 +  return () => {
 +    stopMonitor();
++    stopTeller();
 +    unsubscribeEnvs();
 +    unsubscribeRoute();
 +    for (const entry of watched.values()) entry.unsubscribe();
 +    watched.clear();
 +    for (const stop of pendingReads.values()) stop();
 +    pendingReads.clear();
++  };
++}
+diff --git a/apps/web/src/components/chat/sorted-reply/declineTeller.ts b/apps/web/src/components/chat/sorted-reply/declineTeller.ts
+new file mode 100644
+index 0000000000..9206bc2b57
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/declineTeller.ts
+@@ -0,0 +1,113 @@
++import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
++import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
++import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
++import type { AtomRegistry } from "effect/reactivity";
++import { readEnvironment } from "~/state/environments";
++import { readEnvironmentScope, readEnvironmentScopeDenied } from "~/state/session";
++import { threadEnvironment } from "~/state/threads";
++import { declineMessage } from "./handOver.logic";
++import { itemsToTell, threadOpenCounts, type ThreadItem } from "./sortedReplyItems.logic";
++import { repliesLoaded, useSortedReplyStore } from "./sortedReplyStore";
++import { threadMessage } from "./threadMessage";
++
++export const UNDO_DISMISS_MS = 8_000;
++const TELL_AFTER_MS = 10_000;
++const RETRY_MS = 30_000;
++
++export function dismissItem(ref: ScopedThreadRef, key: string): boolean {
++  const told = !readEnvironmentScopeDenied(ref.environmentId, AuthOrchestrationOperateScope);
++  useSortedReplyStore.getState().dismiss(ref, key, told);
++  return told;
++}
++
++export function startDeclineTeller(registry: AtomRegistry.AtomRegistry): () => void {
++  const retryAt = new Map<string, number>();
++  let timer: number | undefined;
++  let stopped = false;
++
++  const tell = async (
++    threadKey: string,
++    ref: ScopedThreadRef,
++    entries: ReadonlyArray<ThreadItem>,
++  ) => {
++    if (!useSortedReplyStore.getState().beginSend(ref)) return;
++    try {
++      const result = await runAtomCommand(
++        registry,
++        threadEnvironment.startTurn,
++        threadMessage(ref, declineMessage(entries)),
++        { reportFailure: false },
++      );
++      if (result._tag === "Failure") {
++        retryAt.set(threadKey, Date.now() + RETRY_MS);
++        return;
++      }
++      retryAt.delete(threadKey);
++      useSortedReplyStore.getState().decline(
++        ref,
++        entries.map(({ key }) => key),
++        new Date().toISOString(),
++      );
++    } finally {
++      useSortedReplyStore.getState().endSend(ref);
++    }
++  };
++
++  const check = () => {
++    window.clearTimeout(timer);
++    timer = undefined;
++    if (stopped) return;
++    const now = Date.now();
++    let next = Number.POSITIVE_INFINITY;
++    const { byThread, sendingByThread, keepFromAgent } = useSortedReplyStore.getState();
++    for (const [threadKey, thread] of Object.entries(byThread)) {
++      const entries = itemsToTell(thread);
++      if (entries.length === 0 || sendingByThread[threadKey]) continue;
++      const ref = parseScopedThreadKey(threadKey);
++      if (ref === null) continue;
++      if (
++        thread.closedAt !== undefined ||
++        readEnvironmentScopeDenied(ref.environmentId, AuthOrchestrationOperateScope)
++      ) {
++        for (const { key } of entries) keepFromAgent(ref, key);
++        continue;
++      }
++      if (threadOpenCounts(thread).queued > 0) continue;
++      const last = Math.max(...entries.map(({ state }) => Date.parse(state.closedAt ?? "") || 0));
++      const due = Math.max(last + TELL_AFTER_MS, retryAt.get(threadKey) ?? 0);
++      if (due > now) {
++        next = Math.min(next, due);
++        continue;
++      }
++      if (
++        readEnvironment(ref.environmentId)?.connection.phase !== "connected" ||
++        !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
++      ) {
++        next = Math.min(next, now + RETRY_MS);
++        continue;
++      }
++      void tell(threadKey, ref, entries);
++    }
++    if (Number.isFinite(next)) timer = window.setTimeout(check, Math.max(0, next - now));
++  };
++
++  let unsubscribe = () => {};
++  void repliesLoaded.then(() => {
++    if (stopped) return;
++    unsubscribe = useSortedReplyStore.subscribe((state, previous) => {
++      if (
++        state.byThread !== previous.byThread ||
++        state.sendingByThread !== previous.sendingByThread
++      ) {
++        check();
++      }
++    });
++    check();
++  });
++
++  return () => {
++    stopped = true;
++    window.clearTimeout(timer);
++    unsubscribe();
 +  };
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/desk.logic.test.ts b/apps/web/src/components/chat/sorted-reply/desk.logic.test.ts
@@ -9760,10 +10450,10 @@ index 0000000000..57217859bb
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/desk.logic.ts b/apps/web/src/components/chat/sorted-reply/desk.logic.ts
 new file mode 100644
-index 0000000000..e3fc52eae1
+index 0000000000..45768bd090
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/desk.logic.ts
-@@ -0,0 +1,397 @@
+@@ -0,0 +1,402 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import type { OwnTask, ReadingPlace } from "./deskStore";
 +import { plainText } from "./replyText.logic";
@@ -9847,6 +10537,7 @@ index 0000000000..e3fc52eae1
 +    | "done"
 +    | "handed-over"
 +    | "declined"
++    | "asked"
 +    | "dismissed"
 +    | "left"
 +    | "closed"
@@ -10114,11 +10805,13 @@ index 0000000000..e3fc52eae1
 +      status === "sent"
 +        ? state.declined
 +          ? "declined"
-+          : item.kind === "question"
-+            ? "answered"
-+            : state.handedOver
-+              ? "handed-over"
-+              : "done"
++          : state.leftWithAsk
++            ? "asked"
++            : item.kind === "question"
++              ? "answered"
++              : state.handedOver
++                ? "handed-over"
++                : "done"
 +        : status === "settled"
 +          ? "settled"
 +          : state.leftAlone
@@ -10130,9 +10823,11 @@ index 0000000000..e3fc52eae1
 +      status === "sent"
 +        ? item.kind === "question"
 +          ? (state.answers ?? []).join(", ")
-+          : state.handedOver
-+            ? ""
-+            : (state.note ?? "")
++          : state.leftWithAsk
++            ? (state.asked ?? "")
++            : state.handedOver
++              ? ""
++              : (state.note ?? "")
 +        : status === "settled"
 +          ? (state.settledQuote ?? "")
 +          : "",
@@ -10650,17 +11345,22 @@ index 0000000000..3318b04856
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/handOver.logic.test.ts b/apps/web/src/components/chat/sorted-reply/handOver.logic.test.ts
 new file mode 100644
-index 0000000000..f6fdbc9f93
+index 0000000000..91c6072b59
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/handOver.logic.test.ts
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,184 @@
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { describe, expect, it } from "vite-plus/test";
 +import { doneEntry, type DeskThread } from "./desk.logic";
-+import { declineMessage, handOverMessage } from "./handOver.logic";
++import { askAboutTodoMessage, declineMessage, handOverMessage } from "./handOver.logic";
++import { shouldSortReply } from "./sortedReply.logic";
 +import {
++  itemsToTell,
++  keysToSend,
++  openItemState,
 +  queuedItemsMessage,
 +  reopenedItemState,
++  sentItemState,
 +  threadItems,
 +  threadOpenCounts,
 +  type ItemState,
@@ -10754,13 +11454,93 @@ index 0000000000..f6fdbc9f93
 +    expect(threadOpenCounts(reopened).todos).toBe(2);
 +  });
 +});
++
++describe("dismissed items that the agent must hear about", () => {
++  const WAITING: ItemState = {
++    dismissed: true,
++    tellAgent: true,
++    closedAt: "2026-12-23T13:00:00.000Z",
++  };
++
++  it("puts several in one message", () => {
++    const waiting = thread({ "m:a": WAITING, "m:b": WAITING });
++    const message = declineMessage(itemsToTell(waiting));
++    expect(message.match(/I am not going to do/g)).toHaveLength(1);
++    expect(message).toContain("- Run db:push\n  > Please run db:push.\n- Rotate the key");
++  });
++
++  it("joins the next message to the thread and then counts as told", () => {
++    const items = threadItems(thread({ "m:a": { ticked: true }, "m:b": WAITING }), "m");
++    expect(keysToSend(items)).toEqual(["m:a", "m:b"]);
++    expect(queuedItemsMessage(items)).toBe(
++      "- Done: Run db:push\n\nI am not going to do this:\n\n- Rotate the key\n\nPlan without it and do not ask me again. If something depends on it, tell me what.",
++    );
++    const sentAt = "2026-12-23T14:00:00.000Z";
++    expect(sentItemState(WAITING, sentAt)).toEqual({ declined: true, sentAt });
++  });
++
++  it("says nothing about an item that was dismissed quietly or reopened", () => {
++    const { tellAgent: _told, ...quiet } = WAITING;
++    const reopened = reopenedItemState(WAITING, "2026-12-23T14:00:00.000Z");
++    expect(itemsToTell(thread({ "m:a": quiet, "m:b": reopened }))).toEqual([]);
++  });
++});
++
++describe("a question about a task", () => {
++  it("names the task, carries the words, and keeps the agent from starting it", () => {
++    const message = askAboutTodoMessage(
++      {
++        id: "a",
++        title: "Run `db:push`",
++        detail: "",
++        quote: "Please run db:push.\nIt changes staging.",
++      },
++      "  Which database is this?\n",
++    );
++    expect(message).toContain(
++      "- Run db:push\n  > Please run db:push.\n  > It changes staging.\n\nWhich database is this?\n\n",
++    );
++    expect(message).toContain("Do not start the task unless I ask you to.");
++  });
++
++  it("takes the task off the list, and keeps the words when the task is reopened", () => {
++    const left: ItemState = {
++      asked: "Which database is this?",
++      leftWithAsk: true,
++      sentAt: "2026-12-23T13:00:00.000Z",
++    };
++    const asked = thread({ "m:a": left });
++    const [entry] = threadItems(asked, "m");
++    expect(threadOpenCounts(asked).todos).toBe(1);
++    expect(doneEntry(DESK_THREAD, entry!)).toMatchObject({
++      outcome: "asked",
++      detail: "Which database is this?",
++    });
++    expect(queuedItemsMessage(threadItems(asked, "m"))).toBe("");
++    expect(openItemState(left)).toEqual({ asked: "Which database is this?" });
++  });
++
++  it("asks for the task again and sorts the answer, however short it is", () => {
++    const [entry] = threadItems(thread(), "m");
++    if (entry?.item.kind !== "todo") throw new Error("no task");
++    const message = askAboutTodoMessage(entry.item.todo, "Which one?");
++    expect(message).toContain("write it again in your reply as something for me to do");
++    const answer = "It is staging. You still need to run db:push.";
++    expect(shouldSortReply(answer)).toBe(false);
++    expect(shouldSortReply(answer, "Thanks!")).toBe(false);
++    expect(shouldSortReply(answer, message)).toBe(true);
++    expect(shouldSortReply(answer, handOverMessage([entry]))).toBe(true);
++    expect(shouldSortReply(answer, declineMessage([entry]))).toBe(true);
++  });
++});
 diff --git a/apps/web/src/components/chat/sorted-reply/handOver.logic.ts b/apps/web/src/components/chat/sorted-reply/handOver.logic.ts
 new file mode 100644
-index 0000000000..9c4cdf3603
+index 0000000000..e6fe144625
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/handOver.logic.ts
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,77 @@
 +import { plainText } from "./replyText.logic";
++import type { SortedTodo } from "./sortedReply.logic";
 +import type { ThreadItem } from "./sortedReplyItems.logic";
 +
 +function handOverLine({ item, late }: ThreadItem): string {
@@ -10769,20 +11549,60 @@ index 0000000000..9c4cdf3603
 +  return `- ${plainText(item.todo.title)}${source}`;
 +}
 +
++const ABOUT_TODO = "This is about something you left for me to do:";
++const PLEASE_DO = ["Please do this yourself.", "Please do these yourself."] as const;
++const NOT_DOING = [
++  "I am not going to do this:",
++  "I am not going to do these:",
++  "I am not going to answer this question:",
++  "I am not going to answer these questions:",
++] as const;
++
++export function asksAboutItems(message: string | null | undefined): boolean {
++  return (
++    message != null &&
++    [ABOUT_TODO, ...PLEASE_DO, ...NOT_DOING].some((opening) => message.includes(opening))
++  );
++}
++
++export function askAboutTodoMessage({ title, quote }: SortedTodo, text: string): string {
++  const task = `- ${plainText(title)}\n${quote.replace(/^/gm, "  > ")}`;
++  // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
++  return `${ABOUT_TODO}\n\n${task}\n\n${text.trim()}\n\nReply to what I wrote, in plain words. Do not start the task unless I ask you to. It is now off my list. If I still need to do it, write it again in your reply as something for me to do, with every step and command.`;
++}
++
++function declineLine({ item, late }: ThreadItem): string {
++  const todo = item.kind === "todo";
++  const { quote } = todo ? item.todo : item.question;
++  const source = late ? `\n${quote.replace(/^/gm, "  > ")}` : "";
++  return `- ${plainText(todo ? item.todo.title : item.question.question)}${source}`;
++}
++
 +export function declineMessage(entries: ReadonlyArray<ThreadItem>): string {
-+  return entries
-+    .map(({ item, late }) => {
-+      const todo = item.kind === "todo";
-+      const { quote } = todo ? item.todo : item.question;
-+      const source = late ? `\n${quote.replace(/^/gm, "  > ")}` : "";
-+      const line = `- ${plainText(todo ? item.todo.title : item.question.question)}${source}`;
-+      return todo
-+        ? // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
-+          `I am not going to do this:\n\n${line}\n\nPlan without it and do not ask me again. If something depends on it, tell me what.`
-+        : // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
-+          `I am not going to answer this question:\n\n${line}\n\nDo not wait for an answer and do not ask me again. If something depends on it, tell me what you will do instead.`;
-+    })
-+    .join("\n\n");
++  const lines = (kind: ThreadItem["item"]["kind"]) =>
++    entries.filter(({ item }) => item.kind === kind).map(declineLine);
++  const todos = lines("todo");
++  const questions = lines("question");
++  const parts: Array<string> = [];
++  if (todos.length === 1) {
++    parts.push(
++      `${NOT_DOING[0]}\n\n${todos[0]}\n\nPlan without it and do not ask me again. If something depends on it, tell me what.`,
++    );
++  } else if (todos.length > 1) {
++    parts.push(
++      `${NOT_DOING[1]}\n\n${todos.join("\n")}\n\nPlan without them and do not ask me again. If something depends on one of them, tell me what.`,
++    );
++  }
++  if (questions.length === 1) {
++    parts.push(
++      `${NOT_DOING[2]}\n\n${questions[0]}\n\nDo not wait for an answer and do not ask me again. If something depends on it, tell me what you will do instead.`,
++    );
++  } else if (questions.length > 1) {
++    parts.push(
++      `${NOT_DOING[3]}\n\n${questions.join("\n")}\n\nDo not wait for answers and do not ask me again. If something depends on one of them, tell me what you will do instead.`,
++    );
++  }
++  return parts.join("\n\n");
 +}
 +
 +export function handOverMessage(entries: ReadonlyArray<ThreadItem>): string {
@@ -10791,10 +11611,10 @@ index 0000000000..9c4cdf3603
 +  const list = lines.join("\n");
 +  if (lines.length === 1) {
 +    // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
-+    return `Please do this yourself. I have not done it:\n\n${list}\n\nIf you cannot do it, tell me why and what you need from me.`;
++    return `${PLEASE_DO[0]} I have not done it:\n\n${list}\n\nIf you cannot do it, tell me why and what you need from me.`;
 +  }
 +  // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
-+  return `Please do these yourself. I have not done them:\n\n${list}\n\nDo every one that you can. Then tell me which ones you could not do, why, and what you need from me.`;
++  return `${PLEASE_DO[1]} I have not done them:\n\n${list}\n\nDo every one that you can. Then tell me which ones you could not do, why, and what you need from me.`;
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/needsYouStore.ts b/apps/web/src/components/chat/sorted-reply/needsYouStore.ts
 new file mode 100644
@@ -10892,10 +11712,10 @@ index 0000000000..f5e7d358a4
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/possibleRequests.logic.test.ts b/apps/web/src/components/chat/sorted-reply/possibleRequests.logic.test.ts
 new file mode 100644
-index 0000000000..8f350357bf
+index 0000000000..23fd2db1f7
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/possibleRequests.logic.test.ts
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,213 @@
 +import { expect, it } from "vite-plus/test";
 +import { possibleRequests } from "./possibleRequests.logic";
 +import { replyParts, sortedReplyFromModel, type SortedReply } from "./sortedReply.logic";
@@ -11041,6 +11861,60 @@ index 0000000000..8f350357bf
 +  expect(doubts(reply)).toHaveLength(1);
 +});
 +
++it("shows a missed command after a question, and keeps it off the question", () => {
++  const ask = "Should I merge the 14 accounts, or email each person?";
++  const reply = sorted(
++    [
++      "Sign-in works again.",
++      ask,
++      "The server part is live. The app needs a new build, so please run this there:",
++      "```bash\nbundle exec fastlane beta\n```",
++      "The rest is done.",
++    ],
++    {
++      questions: [{ question: ask, quote: ask, context: "", mode: "single", options: [] }],
++      ...folded([2, 3, 4]),
++    },
++  );
++  expect(reply.questions[0]!.commands).toBeUndefined();
++  expect(reply.todos).toMatchObject([
++    {
++      title: "The app needs a new build, so please run this there",
++      detail: "The server part is live.",
++      commands: ["```bash\nbundle exec fastlane beta\n```"],
++      unsure: true,
++    },
++  ]);
++});
++
++it("names what you can do, and keeps the reason below it", () => {
++  const reply = sorted([
++    "The video is ready.",
++    "### What I need from you\n\nThe folder is 14 GB. You can delete the old renders.",
++    "The rest is done.",
++  ]);
++  expect(reply.todos).toMatchObject([
++    { title: "You can delete the old renders.", detail: "The folder is 14 GB.", unsure: true },
++  ]);
++});
++
++it("does not list a task again when the agent only repeats it", () => {
++  const run = "Please run `./scripts/rotate-key.sh staging` before Friday.";
++  const answer = {
++    todos: [{ quote: run, title: "Rotate the staging export key", detail: "" }],
++  };
++  const doubtsAfter = (sentence: string) =>
++    doubts(sorted(["It is the exports bucket.", `${sentence} ${run}`], answer));
++  expect(doubtsAfter("You still need to rotate the key, because I have no access.")).toEqual([]);
++  expect(doubtsAfter("**What you still need to do:** rotate the staging export key.")).toEqual([]);
++  for (const other of [
++    "You still need to rotate the production key.",
++    "You still need to rotate the key, because you must also approve the plan.",
++  ]) {
++    expect(doubtsAfter(other)).toEqual([other]);
++  }
++});
++
 +it("leaves alone what is not a request", () => {
 +  const quiet = [
 +    "I'll merge it when the checks pass.",
@@ -11051,15 +11925,16 @@ index 0000000000..8f350357bf
 +    "**Next steps**\n- Add tests for accented letters.",
 +    "```\nplease --run you must\n```",
 +    "Nothing is left for you to do.",
++    "No code changed, and nothing is waiting for you.",
 +  ];
 +  expect(possibleRequests([...quiet, "Done.", "All tests pass."])).toEqual([]);
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/possibleRequests.logic.ts b/apps/web/src/components/chat/sorted-reply/possibleRequests.logic.ts
 new file mode 100644
-index 0000000000..58a8401226
+index 0000000000..6d418190b5
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/possibleRequests.logic.ts
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,215 @@
 +import { comparable, plainText } from "./replyText.logic";
 +
 +export interface PossibleRequest {
@@ -11076,7 +11951,7 @@ index 0000000000..58a8401226
 +const FOR_THE_PERSON =
 +  /\bneeds? you\W*$|\b(?:left for you|(?:need|needs|needed|wait(?:s|ing)?) (?:from|for|on) you|for you to|on you\b|your (?:turn|side|part|actions?|next steps?)|you (?:need|have) to|only you can|action (?:needed|required))/i;
 +const NOTHING_FOR_THE_PERSON =
-+  /\b(?:nothing (?:else |more |here |now |new )*(?:(?:is |that )?(?:left|needed|required|needs?|waits?)|for you|you|on you)|needs? nothing|no (?:further |more |other )?(?:action|steps?|input) (?:is |are )?(?:needed|required|from you)|no longer needs?|no need|not needed|(?:you|it|this|that|they)(?: (?:do|does|did|will|would))?(?: not|n['’]t) (?:have to|need))\b/i;
++  /\b(?:nothing (?:else |more |here |now |new )*(?:(?:is |that )?(?:left|needed|required|needs?|waits?|waiting (?:for|on) you)|for you|you|on you)|needs? nothing|no (?:further |more |other )?(?:action|steps?|input) (?:is |are )?(?:needed|required|from you)|no longer needs?|no need|not needed|(?:you|it|this|that|they)(?: (?:do|does|did|will|would))?(?: not|n['’]t) (?:have to|need))\b/i;
 +const HANDS_OVER =
 +  /\bplease\b(?! note\b)|\b(?:you(?:['’]ll| will)?(?: \w+)? (?:need to|must|have to)|you should(?! (?:also )?(?:see|get|notice|find|now|hear|expect|know|be able)\b)|I need (?:you|your)\b|(?:need|needs|requires?|wait(?:s|ing)?(?: for| on)?|blocked (?:on|by)|pending|until|without|up to) (?:you\b(?! (?:are|were|have|had|can|see|get)\b)|your (?:\w+ )?(?:approval|call|choice|confirmation|decision|go-ahead|help|input|login|ok|permission|review|sign-?in|sign-?off|answer|reply))|only you can|over to you|it['’]s your (?:call|turn|choice)|(?:open|left|pending|remains?|sits?) (?:on|with) (?:you\b|your side))\b/i;
 +const OFFERS =
@@ -11084,6 +11959,7 @@ index 0000000000..58a8401226
 +const TELLS_TO_ACT =
 +  /^(?:(?:now|then|first|next)\s+)?(?:approve|choose|confirm|install|log in|pick|render|restart|review|rotate|run (?:this|these|it|them|the|both|each)|sign in|submit|tap|try (?:it|this|the)|upload)\b/i;
 +const LABEL = /^\*\*[^*\n]{1,60}:\*\*:?\s+|^\*\*[^*\n]{1,60}\*\*:\s+/;
++const MAY_DO = /^you (?:can|could|may)\b/i;
 +const DESCRIBES = /^(?:what|how|why|where|when|who)\b/i;
 +const COUNTS_REQUESTS =
 +  /\b(one|two|three|four|five|\d)\s+(?:\w+\s+)?(?:actions?|decisions?|items?|questions?|steps?|things?)\b/i;
@@ -11101,6 +11977,10 @@ index 0000000000..58a8401226
 +const MIN_COVERED_SHARE = 0.35;
 +const SAYS_BACK = /^(?:let me know|tell me|say the word|just say)\b/i;
 +const CLOSING_PARTS = 2;
++const LEAD_IN =
++  /^(?:what )?you(?:['’]ll| will)?(?: \w+)? (?:need|have) to (?:do:\s*)?|^you must |^please /i;
++const REASON = /,? (?:because|since)\b.*$/i;
++const ARTICLES = /^(?:a|an|the|your)$/;
 +const MIN_WORDS = 3;
 +
 +function sentencesOf(line: string): ReadonlyArray<string> {
@@ -11209,8 +12089,14 @@ index 0000000000..58a8401226
 +      const unread = found.length === before && !nested && (listed || !introduces);
 +      const below = handedOver === "all" || (handedOver === "list" && listed);
 +      if (below && unread && !NOTHING_FOR_THE_PERSON.test(text)) {
-+        const quote = sentencesOf(text)[0]?.trim() ?? text;
-+        found.push({ quote, asks: /\?\W*$/.test(quote) });
++        const sentences = sentencesOf(text).map((sentence) => sentence.trim());
++        const allowed = sentences.findIndex((sentence) => MAY_DO.test(sentence));
++        const quote = sentences.slice(0, Math.max(allowed, 0) + 1).join(" ") || text;
++        found.push({
++          quote,
++          asks: /\?\W*$/.test(quote),
++          ...(allowed > 0 ? { request: sentences[allowed]! } : {}),
++        });
 +      }
 +      if (!listed) {
 +        handedOver = introduces && (handedOver !== null || handsOverBelow(line)) ? "list" : null;
@@ -11226,6 +12112,19 @@ index 0000000000..58a8401226
 +  const saysWhat = /:\W*\w/.test(plainText(quote));
 +  if (named === undefined || saysWhat || !HANDS_OVER.test(quote)) return Infinity;
 +  return /\d/.test(named) ? Number(named) : COUNT_WORDS.indexOf(named);
++}
++
++function saysAgain(quote: string, item: string): boolean {
++  const whole = plainText(quote);
++  const reason = REASON.exec(whole)?.[0] ?? "";
++  const request = whole.slice(0, whole.length - reason.length);
++  const action = request.replace(LEAD_IN, "");
++  if (action === request || HANDS_OVER.test(reason)) return false;
++  const wordsOf = (text: string) =>
++    comparable(text).match(/[\p{L}\p{N}](?:[\p{L}\p{N}_./-]*[\p{L}\p{N}])?/gu) ?? [];
++  const wanted = wordsOf(action).filter((word) => !ARTICLES.test(word));
++  const known = new Set(wordsOf(item));
++  return wanted.length > 1 && wanted.every((word) => known.has(word));
 +}
 +
 +export function isAlreadyShown(
@@ -11247,7 +12146,8 @@ index 0000000000..58a8401226
 +    if (wanted.endsWith(":") && whole.includes(`${wanted} ${own}`)) return true;
 +    if (POINTS_AT_LAST.test(wanted) && whole.includes(`${own} ${wanted}`)) return true;
 +    if (item.asks && SAYS_BACK.test(plainText(quote)) && beside.includes(own)) return true;
-+    return sharedWords(quote, `${item.quote} ${item.text}`) >= 0.75;
++    const said = `${item.quote} ${item.text}`;
++    return sharedWords(quote, said) >= 0.75 || (!item.asks && saysAgain(quote, said));
 +  });
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/replyArchive.ts b/apps/web/src/components/chat/sorted-reply/replyArchive.ts
@@ -12509,10 +13409,10 @@ index 0000000000..ef5080e611
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sortNewReply.ts b/apps/web/src/components/chat/sorted-reply/sortNewReply.ts
 new file mode 100644
-index 0000000000..90473f87d1
+index 0000000000..8886ffd91b
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortNewReply.ts
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,208 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 +import { create } from "zustand";
@@ -12521,9 +13421,11 @@ index 0000000000..90473f87d1
 +import { openItemsForFollowUps } from "./replyFollowUps.logic";
 +import { hasPlan, itemKey, threadItems } from "./sortedReplyItems.logic";
 +import { repliesLoaded, useSortedReplyStore } from "./sortedReplyStore";
-+import type { SortedReply } from "./sortedReply.logic";
++import { MIN_REPLY_CHARS, type SortedReply } from "./sortedReply.logic";
 +import { allowNewAttempts, holdReply, nextWaitingReply, releaseReply } from "./sorterHealth";
 +import { findFollowUps, promoteQueuedSort, sortReply, type SortPriority } from "./sortReply";
++
++const MAX_SHORT_REPLY_CHARS = 700;
 +
 +export type SortProgress =
 +  | "sorting"
@@ -12614,6 +13516,23 @@ index 0000000000..90473f87d1
 +  }
 +}
 +
++export function keepShortReply(
++  threadKey: string,
++  {
++    id,
++    createdAt,
++    text,
++  }: { readonly id: string; readonly createdAt: string; readonly text: string },
++) {
++  if (text.trim() === "") return;
++  useDeskStore.getState().addShortReply({
++    threadKey,
++    messageId: id,
++    createdAt,
++    text: text.length > MAX_SHORT_REPLY_CHARS ? `${text.slice(0, MAX_SHORT_REPLY_CHARS)}…` : text,
++  });
++}
++
 +export async function sortNewReply(
 +  threadRef: ScopedThreadRef,
 +  message: { readonly id: string; readonly createdAt: string; readonly text: string },
@@ -12660,6 +13579,7 @@ index 0000000000..90473f87d1
 +  const sorted = outcome.value;
 +  if (sorted === null) {
 +    setProgress(message.id, isResort ? null : "nothing-to-sort");
++    if (message.text.length < MIN_REPLY_CHARS) keepShortReply(threadKey, message);
 +    return;
 +  }
 +
@@ -12703,10 +13623,11 @@ index 0000000000..90473f87d1
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sortReply.ts b/apps/web/src/components/chat/sorted-reply/sortReply.ts
 new file mode 100644
-index 0000000000..c086eba22c
+index 0000000000..6e2de140a4
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortReply.ts
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,177 @@
++import { asksAboutItems } from "./handOver.logic";
 +import {
 +  FOLLOW_UPS_INSTRUCTIONS,
 +  FOLLOW_UPS_JSON_SCHEMA,
@@ -12723,6 +13644,7 @@ index 0000000000..c086eba22c
 +  sortPrompt,
 +  type ReplyContext,
 +  type SortedReply,
++  MIN_REPLY_CHARS,
 +} from "./sortedReply.logic";
 +import type { ThreadItem } from "./sortedReplyItems.logic";
 +import {
@@ -12824,7 +13746,10 @@ index 0000000000..c086eba22c
 +  context?: ReplyContext,
 +): Promise<SortOutcome> {
 +  const parts = replyParts(text);
-+  if (parts === null || parts.length < 2) return { ok: true, value: null };
++  const short = asksAboutItems(context?.lastUserMessage) && text.length < MIN_REPLY_CHARS;
++  if (parts === null || (parts.length < 2 && !asksAboutItems(context?.lastUserMessage))) {
++    return { ok: true, value: null };
++  }
 +  const answer = await ask({
 +    instructions: SORT_INSTRUCTIONS,
 +    prompt: sortPrompt(parts, context),
@@ -12833,9 +13758,9 @@ index 0000000000..c086eba22c
 +  });
 +  if (!answer.ok) return answer;
 +  const sorted = sortedReplyFromModel(parts, answer.value);
-+  return sorted === "unreadable"
-+    ? { ok: false, problem: { code: "bad-output" } }
-+    : { ok: true, value: sorted };
++  if (sorted === "unreadable") return { ok: false, problem: { code: "bad-output" } };
++  const onlyText = sorted !== null && sorted.questions.length + sorted.todos.length === 0;
++  return { ok: true, value: short && onlyText ? null : sorted };
 +}
 +
 +export function sortReply(
@@ -13285,10 +14210,11 @@ index 0000000000..1696c4a3a4
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReply.logic.ts b/apps/web/src/components/chat/sorted-reply/sortedReply.logic.ts
 new file mode 100644
-index 0000000000..00362ec6a0
+index 0000000000..4d0f055350
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortedReply.logic.ts
-@@ -0,0 +1,937 @@
+@@ -0,0 +1,944 @@
++import { asksAboutItems } from "./handOver.logic";
 +import * as Option from "effect/Option";
 +import * as Schema from "effect/Schema";
 +import {
@@ -13306,10 +14232,11 @@ index 0000000000..00362ec6a0
 +  isAlreadyShown,
 +  possibleRequests,
 +  requestsAnnounced,
++  type PossibleRequest,
 +} from "./possibleRequests.logic";
 +import { asksForFact, cleanInline, comparable, FENCE, plainText } from "./replyText.logic";
 +
-+const MIN_REPLY_CHARS = 500;
++export const MIN_REPLY_CHARS = 500;
 +const MAX_REPLY_CHARS = 400_000;
 +const MAX_PROMPT_REPLY_CHARS = 24_000;
 +const MAX_KEPT_PART_CHARS = 1_600;
@@ -13475,9 +14402,11 @@ index 0000000000..00362ec6a0
 +  return joinQuietParts(parts);
 +}
 +
-+export function shouldSortReply(text: string): boolean {
-+  if (text.length < MIN_REPLY_CHARS || text.length > MAX_REPLY_CHARS) return false;
++export function shouldSortReply(text: string, lastUserMessage?: string | null): boolean {
++  if (text.length > MAX_REPLY_CHARS || text.trim() === "") return false;
 +  const parts = replyParts(text);
++  if (asksAboutItems(lastUserMessage)) return parts !== null;
++  if (text.length < MIN_REPLY_CHARS) return false;
 +  return parts !== null && parts.length >= 2;
 +}
 +
@@ -13867,10 +14796,13 @@ index 0000000000..00362ec6a0
 +  };
 +
 +  const reply = parts.join("\n\n");
-+  const finder = findCommands(
-+    parts,
-+    [...sort.questions, ...sort.todos].map(({ quote }) => quote),
-+  );
++  const itemQuotes = [...sort.questions, ...sort.todos].map(({ quote }) => quote);
++  const finder = findCommands(parts, itemQuotes);
++  const requested = possibleRequests(parts);
++  const besideQuestion = findCommands(parts, [
++    ...itemQuotes,
++    ...requested.map(({ quote }) => quote),
++  ]).besideQuote;
 +  const besideOther = (quote: string) =>
 +    new Set(
 +      sort.todos
@@ -13909,7 +14841,7 @@ index 0000000000..00362ec6a0
 +    const question =
 +      exactCode(inAgentVoice(cleanInline(item.question), item.quote), reply) ??
 +      cleanInline(sentenceWith(quote, /\?/) ?? quote);
-+    const commands = showCommands(finder.besideQuote(item.quote), true);
++    const commands = showCommands(besideQuestion(item.quote), true);
 +    const asked = plainText(question);
 +    const wantsWords = opensWithQuestionWord.test(asked);
 +    const canPrefer = !asksForFact.test(asked) && statesPreference.test(partWith(item.quote));
@@ -13974,10 +14906,7 @@ index 0000000000..00362ec6a0
 +      asksForDecision(item.quote, partWith(item.quote)) &&
 +      grounded(item.quote),
 +  );
-+  const requests = plainRequests(
-+    parts,
-+    [...sort.questions, ...sort.todos].map(({ quote }) => quote),
-+  );
++  const requests = plainRequests(parts, itemQuotes);
 +  const surelyHanded = [...sort.todos, ...requests].filter(
 +    (item) =>
 +      plainText(item.title) !== "" &&
@@ -14016,9 +14945,10 @@ index 0000000000..00362ec6a0
 +      asks: false,
 +    })),
 +  ];
-+  const besideSure = new Set(
-+    [...surelyAsked, ...surelyHanded].flatMap(({ quote }) => finder.besideQuote(quote)),
-+  );
++  const besideSure = new Set([
++    ...surelyAsked.flatMap(({ quote }) => besideQuestion(quote)),
++    ...surelyHanded.flatMap(({ quote }) => finder.besideQuote(quote)),
++  ]);
 +  const doubted = [
 +    ...sort.questions.filter((item) => !surelyAsked.includes(item)).map(({ quote }) => quote),
 +    ...sort.todos
@@ -14029,7 +14959,7 @@ index 0000000000..00362ec6a0
 +    const quote = whole.includes(comparable(said)) ? said : closestSentence(parts, said);
 +    return quote === null ? [] : [{ quote, asks: quote.includes("?") }];
 +  });
-+  const possible = [...possibleRequests(parts), ...doubted];
++  const possible: ReadonlyArray<PossibleRequest> = [...requested, ...doubted];
 +  const introduces = ({ quote }: { readonly quote: string }) => requestsAnnounced(quote) < Infinity;
 +  const unsure = [
 +    ...possible.filter((item) => !introduces(item)),
@@ -14052,12 +14982,14 @@ index 0000000000..00362ec6a0
 +    }
 +    return [asked - 3, asked - 2, asked - 1].filter((index) => index >= 0);
 +  };
-+  const inWords = ({ quote }: { readonly quote: string }) => ({
++  const inWords = ({ quote, request = quote }: (typeof unsure)[number]) => ({
 +    quote,
-+    title: agentWords(quote),
++    title: agentWords(request),
 +    question: agentWords(quote),
 +    context: "",
-+    detail: sentencesAfter(partWith(quote), quote),
++    detail: [quote.slice(0, -request.length).trim(), sentencesAfter(partWith(quote), quote)]
++      .filter((words) => words !== "")
++      .join(" "),
 +    mode: "single" as const,
 +    options: choicesBelow(partWith(quote), quote).map((label) => ({
 +      label,
@@ -14228,11 +15160,12 @@ index 0000000000..00362ec6a0
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReplyItems.logic.ts b/apps/web/src/components/chat/sorted-reply/sortedReplyItems.logic.ts
 new file mode 100644
-index 0000000000..b572794a18
+index 0000000000..36183bb064
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortedReplyItems.logic.ts
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,464 @@
 +import * as DateTime from "effect/DateTime";
++import { declineMessage } from "./handOver.logic";
 +import { standsAlone } from "./replyChoices.logic";
 +import { plainText } from "./replyText.logic";
 +import { type SortedQuestion, type SortedReply, type SortedTodo } from "./sortedReply.logic";
@@ -14259,9 +15192,12 @@ index 0000000000..b572794a18
 +  readonly customDraft?: string;
 +  readonly ticked?: boolean;
 +  readonly note?: string;
++  readonly asked?: string;
 +  readonly sentAt?: string;
 +  readonly handedOver?: boolean;
 +  readonly declined?: boolean;
++  readonly leftWithAsk?: boolean;
++  readonly tellAgent?: boolean;
 +  readonly dismissed?: boolean;
 +  readonly settledQuote?: string;
 +  readonly askedAgainBy?: string;
@@ -14343,10 +15279,11 @@ index 0000000000..b572794a18
 +}
 +
 +export function openItemState(item: ItemState): ItemState {
-+  const { customDraft, note, plan, reopenedAt, earlierAnswer } = item;
++  const { customDraft, note, asked, plan, reopenedAt, earlierAnswer } = item;
 +  return {
 +    ...(customDraft !== undefined ? { customDraft } : {}),
 +    ...(note !== undefined ? { note } : {}),
++    ...(asked !== undefined ? { asked } : {}),
 +    ...(plan !== undefined ? { plan } : {}),
 +    ...(reopenedAt !== undefined ? { reopenedAt } : {}),
 +    ...(earlierAnswer !== undefined ? { earlierAnswer } : {}),
@@ -14524,12 +15461,39 @@ index 0000000000..b572794a18
 +    : `**${plainText(item.question.question)}**\n${answer}`;
 +}
 +
++export function waitsToTell({ status, state }: ThreadItem): boolean {
++  return status === "dismissed" && state.tellAgent === true;
++}
++
++const waitingOf = new WeakMap<ThreadSortedState, ReadonlyArray<ThreadItem>>();
++
++export function itemsToTell(thread: ThreadSortedState): ReadonlyArray<ThreadItem> {
++  const known = waitingOf.get(thread);
++  if (known !== undefined) return known;
++  const waiting = threadItems(thread, null).filter(waitsToTell);
++  waitingOf.set(thread, waiting);
++  return waiting;
++}
++
++export function keysToSend(items: ReadonlyArray<ThreadItem>): ReadonlyArray<string> {
++  return items
++    .filter((entry) => entry.status === "queued" || waitsToTell(entry))
++    .map(({ key }) => key);
++}
++
++export function sentItemState(item: ItemState, sentAt: string): ItemState {
++  return item.dismissed && item.tellAgent
++    ? { ...openItemState(item), declined: true, sentAt }
++    : { ...item, sentAt };
++}
++
 +export function queuedItemsMessage(items: ReadonlyArray<ThreadItem>): string {
 +  const queued = items.filter((entry) => entry.status === "queued");
 +  const current = queued.filter((entry) => !entry.late);
 +  const answers = current.filter((entry) => entry.item.kind === "question").map(itemLines);
 +  const done = current.filter((entry) => entry.item.kind === "todo").map(itemLines);
 +  const late = queued.filter((entry) => entry.late).map(itemLines);
++  const declined = declineMessage(items.filter(waitsToTell));
 +  return [
 +    ...answers,
 +    ...(done.length > 0 ? [done.join("\n")] : []),
@@ -14539,6 +15503,7 @@ index 0000000000..b572794a18
 +          ...late,
 +        ]
 +      : []),
++    ...(declined === "" ? [] : [declined]),
 +  ].join("\n\n");
 +}
 +
@@ -14665,15 +15630,15 @@ index 0000000000..b572794a18
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReplySettings.ts b/apps/web/src/components/chat/sorted-reply/sortedReplySettings.ts
 new file mode 100644
-index 0000000000..2330bba969
+index 0000000000..4bea00265e
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortedReplySettings.ts
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,164 @@
 +import { create } from "zustand";
 +import { createJSONStorage, persist } from "zustand/middleware";
 +import { resolveStorage } from "~/lib/storage";
 +
-+export type SorterProviderKind = "ollama" | "openai-compatible" | "anthropic";
++export type SorterProviderKind = "t3-code" | "ollama" | "openai-compatible" | "anthropic";
 +
 +export interface SorterProviderProfile {
 +  readonly id: string;
@@ -14691,6 +15656,15 @@ index 0000000000..2330bba969
 +  name: "Local Ollama",
 +  kind: "ollama",
 +  baseUrl: DEFAULT_OLLAMA_BASE_URL,
++  apiKey: "",
++  models: [],
++};
++
++export const T3_CODE_PROVIDER: SorterProviderProfile = {
++  id: "t3-code",
++  name: "T3 Code",
++  kind: "t3-code",
++  baseUrl: "",
 +  apiKey: "",
 +  models: [],
 +};
@@ -14771,7 +15745,9 @@ index 0000000000..2330bba969
 +  const provider =
 +    state.providers.find((entry) => entry.id === state.activeProviderId) ?? DEFAULT_OLLAMA_PROVIDER;
 +  const model = state.activeModel.trim();
-+  if (model !== "" || provider.kind === "ollama") return { provider, model };
++  if (model !== "" || provider.kind === "ollama" || provider.kind === "t3-code") {
++    return { provider, model };
++  }
 +  return { provider, model: provider.models[0] ?? "" };
 +}
 +
@@ -14784,16 +15760,17 @@ index 0000000000..2330bba969
 +      setupOffered: false,
 +      connect: (profile, model) =>
 +        set((state) => {
++          const chosen = profile.kind === "t3-code" ? "" : model.trim();
 +          const saved: SorterProviderProfile = {
 +            ...profile,
 +            baseUrl: normalizeProviderBaseUrl(profile.baseUrl) ?? profile.baseUrl.trim(),
 +            apiKey: profile.apiKey.trim(),
-+            models: dedupeModels([model, ...profile.models]),
++            models: dedupeModels([chosen, ...profile.models]),
 +          };
 +          return {
 +            providers: [...state.providers.filter((entry) => entry.id !== saved.id), saved],
 +            activeProviderId: saved.id,
-+            activeModel: model.trim(),
++            activeModel: chosen,
 +            setupOffered: true,
 +          };
 +        }),
@@ -14823,10 +15800,10 @@ index 0000000000..2330bba969
 +);
 diff --git a/apps/web/src/components/chat/sorted-reply/sortedReplyStore.ts b/apps/web/src/components/chat/sorted-reply/sortedReplyStore.ts
 new file mode 100644
-index 0000000000..d0f99ce35c
+index 0000000000..dfaa1d3bdb
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sortedReplyStore.ts
-@@ -0,0 +1,379 @@
+@@ -0,0 +1,387 @@
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { create } from "zustand";
@@ -14842,6 +15819,7 @@ index 0000000000..d0f99ce35c
 +  openItemState,
 +  reopenedItemState,
 +  resolveItemKey,
++  sentItemState,
 +  threadOpenCounts,
 +  withinStorage,
 +  withoutStaleItems,
@@ -14880,9 +15858,11 @@ index 0000000000..d0f99ce35c
 +  readonly draftAnswer: (ref: ScopedThreadRef, key: string, text: string) => void;
 +  readonly tick: (ref: ScopedThreadRef, key: string, ticked: boolean) => void;
 +  readonly setTodoNote: (ref: ScopedThreadRef, key: string, note: string) => void;
++  readonly closeAsked: (ref: ScopedThreadRef, key: string, asked: string, sentAt: string) => void;
 +  readonly unqueue: (ref: ScopedThreadRef, key: string) => void;
 +  readonly setPlan: (ref: ScopedThreadRef, key: string, plan: TaskPlan) => void;
-+  readonly dismiss: (ref: ScopedThreadRef, key: string) => void;
++  readonly dismiss: (ref: ScopedThreadRef, key: string, tellAgent?: boolean) => void;
++  readonly keepFromAgent: (ref: ScopedThreadRef, key: string) => void;
 +  readonly reopen: (ref: ScopedThreadRef, key: string) => void;
 +  readonly leaveStaleItems: (now: number) => number;
 +  readonly followThreads: (closedByKey: ReadonlyMap<string, boolean>) => void;
@@ -14939,7 +15919,7 @@ index 0000000000..d0f99ce35c
 +  state: SortedReplyStore,
 +  ref: ScopedThreadRef,
 +  keys: ReadonlyArray<string>,
-+  mark: Pick<ItemState, "handedOver" | "declined" | "sentAt">,
++  mark: Pick<ItemState, "handedOver" | "declined" | "leftWithAsk" | "asked" | "sentAt">,
 +) {
 +  return withThread(state, ref, (thread) => ({
 +    ...thread,
@@ -15086,17 +16066,22 @@ index 0000000000..d0f99ce35c
 +        set((state) => withItem(state, ref, key, (item) => ({ ...openItemState(item), ticked }))),
 +      setTodoNote: (ref, key, note) =>
 +        set((state) => withItem(state, ref, key, (item) => ({ ...item, note }))),
++      closeAsked: (ref, key, asked, sentAt) =>
++        set((state) => withClosedItems(state, ref, [key], { leftWithAsk: true, asked, sentAt })),
 +      unqueue: (ref, key) => set((state) => withItem(state, ref, key, openItemState)),
 +      setPlan: (ref, key, plan) =>
 +        set((state) => withItem(state, ref, key, (item) => ({ ...item, plan }))),
-+      dismiss: (ref, key) =>
++      dismiss: (ref, key, tellAgent = false) =>
 +        set((state) =>
 +          withItem(state, ref, key, (item) => ({
 +            ...openItemState(item),
 +            dismissed: true,
++            ...(tellAgent ? { tellAgent } : {}),
 +            closedAt: new Date().toISOString(),
 +          })),
 +        ),
++      keepFromAgent: (ref, key) =>
++        set((state) => withItem(state, ref, key, ({ tellAgent: _dropped, ...item }) => item)),
 +      reopen: (ref, key) =>
 +        set((state) =>
 +          withThread(state, ref, (thread) => {
@@ -15163,7 +16148,7 @@ index 0000000000..d0f99ce35c
 +          withThread(state, ref, (thread) => {
 +            const resolvedEntries = keys.map((rawKey) => {
 +              const target = resolveItemKey(thread, rawKey);
-+              return [target, { ...thread.items[target], sentAt }] as const;
++              return [target, sentItemState(thread.items[target] ?? {}, sentAt)] as const;
 +            });
 +            return {
 +              ...thread,
@@ -15595,10 +16580,10 @@ index 0000000000..17a8c50501
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/sorterClient.ts b/apps/web/src/components/chat/sorted-reply/sorterClient.ts
 new file mode 100644
-index 0000000000..c2aa436908
+index 0000000000..e4b2b7e862
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sorterClient.ts
-@@ -0,0 +1,433 @@
+@@ -0,0 +1,441 @@
 +import {
 +  automaticLocalModel,
 +  isCloudModelName,
@@ -15613,6 +16598,7 @@ index 0000000000..c2aa436908
 +  type SorterProviderProfile,
 +} from "./sortedReplySettings";
 +import { sorterRequest, type SorterResponse } from "./sorterTransport";
++import { askT3Code, currentT3CodeModel } from "./t3CodeSorter";
 +
 +const CHAT_TIMEOUT_MS = 120_000;
 +const DISCOVERY_TIMEOUT_MS = 10_000;
@@ -15816,6 +16802,7 @@ index 0000000000..c2aa436908
 +  chosen: string,
 +): Promise<SorterResult<string>> {
 +  if (chosen.trim() !== "") return { ok: true, value: chosen.trim() };
++  if (profile.kind === "t3-code") return currentT3CodeModel();
 +  if (profile.kind !== "ollama") return fail({ code: "choose-model" });
 +  const models = await listModels(profile);
 +  if (!models.ok) return models;
@@ -15946,6 +16933,12 @@ index 0000000000..c2aa436908
 +  model: string,
 +  question: SorterQuestion,
 +): Promise<SorterResult<string>> {
++  if (profile.kind === "t3-code") {
++    const reply = await askT3Code(question);
++    if (!reply.ok) return reply;
++    const answer = cleanAnswer(reply.value);
++    return answer === null ? fail({ code: "bad-output" }) : { ok: true, value: answer };
++  }
 +  const url = chatEndpointFor(profile);
 +  if (url === null) return fail({ code: "bad-address" });
 +  const bodies = requestBodies(profile, model, question);
@@ -16334,10 +17327,10 @@ index 0000000000..b1b8056cff
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sorterProblemCopy.ts b/apps/web/src/components/chat/sorted-reply/sorterProblemCopy.ts
 new file mode 100644
-index 0000000000..f404783b0c
+index 0000000000..d45fe614d1
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sorterProblemCopy.ts
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,136 @@
 +import { useGT } from "gt-react";
 +import { hostOf, LM_STUDIO_BASE_URL, serviceForUrl } from "./sorterCatalogue";
 +import type { SorterProblem } from "./sorterClient";
@@ -16345,8 +17338,10 @@ index 0000000000..f404783b0c
 +
 +const OLLAMA_NAME = "Ollama";
 +const LM_STUDIO_NAME = "LM Studio";
++const T3_CODE_NAME = "T3 Code";
 +
 +export function serverName(profile: Pick<SorterProviderProfile, "kind" | "baseUrl">): string {
++  if (profile.kind === "t3-code") return T3_CODE_NAME;
 +  const service = serviceForUrl(profile.baseUrl);
 +  if (service !== null) return service.name;
 +  if (profile.kind === "ollama") return OLLAMA_NAME;
@@ -16395,6 +17390,12 @@ index 0000000000..f404783b0c
 +          fix: gt`Check the address. Most end in /v1.`,
 +        };
 +      case "bad-key":
++        if (profile.kind === "t3-code") {
++          return {
++            title: gt`The account for ${{ model: modelName }} is not signed in.`,
++            fix: gt`Sign in again in Settings, under Providers, or choose another model.`,
++          };
++        }
 +        return profile.kind === "ollama"
 +          ? {
 +              title: gt`Ollama is not signed in, and ${{ model: modelName }} runs in the cloud.`,
@@ -16410,6 +17411,12 @@ index 0000000000..f404783b0c
 +          fix: gt`Add credit there, or choose another model.`,
 +        };
 +      case "rate-limit":
++        if (profile.kind === "t3-code") {
++          return {
++            title: gt`The account for ${{ model: modelName }} is at its usage limit.`,
++            fix: gt`Sorting tries again by itself. To sort now, choose another model.`,
++          };
++        }
 +        return {
 +          title: gt`${{ name }} received too many requests.`,
 +          fix: gt`Sorting tries again by itself.`,
@@ -16656,6 +17663,212 @@ index 0000000000..fe22a3bcad
 +export function sorterRequest(request: SorterRequest): Promise<SorterResponse> {
 +  return isElectron ? requestThroughWorker(request) : requestDirectly(request);
 +}
+diff --git a/apps/web/src/components/chat/sorted-reply/t3CodeSorter.test.ts b/apps/web/src/components/chat/sorted-reply/t3CodeSorter.test.ts
+new file mode 100644
+index 0000000000..52dc4a8f15
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/t3CodeSorter.test.ts
+@@ -0,0 +1,36 @@
++import { SpeechPostProcessingOptions } from "@t3tools/contracts";
++import * as Schema from "effect/Schema";
++import { describe, expect, it } from "vite-plus/test";
++import { FOLLOW_UPS_INSTRUCTIONS, FOLLOW_UPS_JSON_SCHEMA } from "./replyFollowUps.logic";
++import { MODEL_SORT_JSON_SCHEMA, SORT_INSTRUCTIONS } from "./sortedReply.logic";
++import { problemFromT3Code, t3CodeInstructions } from "./t3CodeSorter";
++
++describe("sorting with a model connected to T3 Code", () => {
++  it("keeps both sets of instructions within what the server accepts", () => {
++    const accepts = Schema.is(SpeechPostProcessingOptions);
++    for (const customInstructions of [
++      t3CodeInstructions({ instructions: SORT_INSTRUCTIONS, format: MODEL_SORT_JSON_SCHEMA }),
++      t3CodeInstructions({ instructions: FOLLOW_UPS_INSTRUCTIONS, format: FOLLOW_UPS_JSON_SCHEMA }),
++    ]) {
++      expect(
++        accepts({
++          speechCustomWords: [],
++          speechPostProcessingPrompt: { mode: "custom", customInstructions },
++        }),
++      ).toBe(true);
++    }
++  });
++
++  it("names the problem from what the server says", () => {
++    const code = (detail: string) => problemFromT3Code(detail).code;
++    expect(code("Claude CLI request timed out.")).toBe("timeout");
++    expect(code("Codex CLI command failed: You've hit your usage limit.")).toBe("rate-limit");
++    expect(code("Claude CLI command failed: Not logged in. Please run /login")).toBe("bad-key");
++    expect(code("Claude returned invalid structured output.")).toBe("bad-output");
++    expect(problemFromT3Code("Codex CLI command failed: disk full")).toEqual({
++      code: "refused",
++      status: 500,
++      detail: "Codex CLI command failed: disk full",
++    });
++  });
++});
+diff --git a/apps/web/src/components/chat/sorted-reply/t3CodeSorter.ts b/apps/web/src/components/chat/sorted-reply/t3CodeSorter.ts
+new file mode 100644
+index 0000000000..f1b322efdb
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/t3CodeSorter.ts
+@@ -0,0 +1,88 @@
++import { postProcessEnvironmentTranscript } from "@t3tools/client-runtime/voice-input";
++import { EnvironmentInternalError } from "@t3tools/contracts";
++import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
++import * as Schema from "effect/Schema";
++import { readEnvironmentSettings } from "~/hooks/useSettings";
++import { runEnvironmentSpeech } from "~/speech/runEnvironmentSpeech";
++import { readEnvironmentProviders, readPrimaryEnvironmentId } from "~/state/environments";
++import { readPreparedConnection } from "~/state/session";
++import type { SorterProblem, SorterQuestion, SorterResult } from "./sorterClient";
++
++const ANSWER_TIMEOUT_MS = 120_000;
++const DETAIL_CHARS = 240;
++
++const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
++
++export function t3CodeInstructions({
++  instructions,
++  format,
++}: Pick<SorterQuestion, "instructions" | "format">): string {
++  return [
++    instructions,
++    "",
++    "Answer with one JSON object that matches this JSON Schema and nothing else:",
++    JSON.stringify(format),
++    "Put that JSON object, as text, in the transcription field.",
++  ].join("\n");
++}
++
++export function problemFromT3Code(detail: string): SorterProblem {
++  if (/timed out/i.test(detail)) return { code: "timeout" };
++  if (/no text generation provider|no provider instance/i.test(detail)) {
++    return { code: "choose-model" };
++  }
++  if (/(?:usage|rate|session|weekly|hit your) ?-?limit|quota|too many requests/i.test(detail)) {
++    return { code: "rate-limit" };
++  }
++  if (/log ?in\b|logged out|sign(?:ed)? ?in\b|unauthori[sz]ed|authenticat/i.test(detail)) {
++    return { code: "bad-key" };
++  }
++  if (/structured output|output format/i.test(detail)) return { code: "bad-output" };
++  return {
++    code: "refused",
++    status: 500,
++    detail: detail.length > DETAIL_CHARS ? `${detail.slice(0, DETAIL_CHARS)}…` : detail,
++  };
++}
++
++export function currentT3CodeModel(): SorterResult<string> {
++  const environmentId = readPrimaryEnvironmentId();
++  if (environmentId === null || readPreparedConnection(environmentId) === null) {
++    return { ok: false, problem: { code: "unreachable" } };
++  }
++  const { model } = resolveSpeechPostProcessingModelSelection(
++    readEnvironmentSettings(environmentId),
++    readEnvironmentProviders(environmentId),
++  );
++  return { ok: true, value: model };
++}
++
++export async function askT3Code(question: SorterQuestion): Promise<SorterResult<string>> {
++  const environmentId = readPrimaryEnvironmentId();
++  const connection = environmentId === null ? null : readPreparedConnection(environmentId);
++  if (connection === null) return { ok: false, problem: { code: "unreachable" } };
++  const signal = AbortSignal.timeout(ANSWER_TIMEOUT_MS);
++  try {
++    const { text } = await runEnvironmentSpeech(
++      postProcessEnvironmentTranscript(
++        connection,
++        question.prompt,
++        { text: "", selection: { start: 0, end: 0 } },
++        {
++          speechCustomWords: [],
++          speechPostProcessingPrompt: {
++            mode: "custom",
++            customInstructions: t3CodeInstructions(question),
++          },
++        },
++        () => true,
++      ),
++      { signal },
++    );
++    return { ok: true, value: text };
++  } catch (error) {
++    if (signal.aborted) return { ok: false, problem: { code: "timeout" } };
++    if (!isEnvironmentInternalError(error)) return { ok: false, problem: { code: "unreachable" } };
++    return { ok: false, problem: problemFromT3Code(error.detail ?? "") };
++  }
++}
+diff --git a/apps/web/src/components/chat/sorted-reply/threadMessage.ts b/apps/web/src/components/chat/sorted-reply/threadMessage.ts
+new file mode 100644
+index 0000000000..6172a12b42
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/threadMessage.ts
+@@ -0,0 +1,17 @@
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import { newMessageId } from "~/lib/utils";
++import { readThreadShell } from "~/state/entities";
++import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "~/types";
++
++export function threadMessage(ref: ScopedThreadRef, text: string) {
++  return {
++    environmentId: ref.environmentId,
++    input: {
++      threadId: ref.threadId,
++      message: { messageId: newMessageId(), role: "user" as const, text, attachments: [] },
++      runtimeMode: readThreadShell(ref)?.runtimeMode ?? DEFAULT_RUNTIME_MODE,
++      interactionMode: DEFAULT_INTERACTION_MODE,
++      dispatchMode: "queue" as const,
++    },
++  };
++}
+diff --git a/apps/web/src/components/chat/sorted-reply/useDismissItem.ts b/apps/web/src/components/chat/sorted-reply/useDismissItem.ts
+new file mode 100644
+index 0000000000..af8fa60ada
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/useDismissItem.ts
+@@ -0,0 +1,41 @@
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import { useGT } from "gt-react";
++import { toastManager } from "../../ui/toast";
++import { dismissItem, UNDO_DISMISS_MS } from "./declineTeller";
++import { plainText } from "./replyText.logic";
++import type { ThreadItem } from "./sortedReplyItems.logic";
++import { useSortedReplyStore } from "./sortedReplyStore";
++
++export function useDismissItem() {
++  const gt = useGT();
++
++  return (threadRef: ScopedThreadRef, { key, item }: ThreadItem) => {
++    const told = dismissItem(threadRef, key);
++    const toastId = toastManager.add({
++      type: "info",
++      title: told ? gt`Dismissed. The agent will be told.` : gt`Dismissed`,
++      description: plainText(item.kind === "question" ? item.question.question : item.todo.title),
++      timeout: UNDO_DISMISS_MS,
++      actionProps: {
++        children: gt`Undo`,
++        onClick: () => {
++          toastManager.close(toastId);
++          useSortedReplyStore.getState().reopen(threadRef, key);
++        },
++      },
++      ...(told
++        ? {
++            data: {
++              secondaryActionProps: {
++                children: gt`Don't tell`,
++                onClick: () => {
++                  toastManager.close(toastId);
++                  useSortedReplyStore.getState().keepFromAgent(threadRef, key);
++                },
++              },
++            },
++          }
++        : {}),
++    });
++  };
++}
 diff --git a/apps/web/src/components/chat/sorted-reply/useJumpToReplyItem.ts b/apps/web/src/components/chat/sorted-reply/useJumpToReplyItem.ts
 new file mode 100644
 index 0000000000..c21d636976
@@ -16772,14 +17985,19 @@ index 0000000000..4ebb958c94
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/useSortedReplyItems.ts b/apps/web/src/components/chat/sorted-reply/useSortedReplyItems.ts
 new file mode 100644
-index 0000000000..5159a27fac
+index 0000000000..70b59a4e05
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/useSortedReplyItems.ts
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,123 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import { useState } from "react";
-+import { queuedItemsMessage, threadItems, withQueuedItems } from "./sortedReplyItems.logic";
++import {
++  keysToSend,
++  queuedItemsMessage,
++  threadItems,
++  withQueuedItems,
++} from "./sortedReplyItems.logic";
 +import { useSortedReplyStore, useThreadSortedState } from "./sortedReplyStore";
 +
 +export interface JoinedReplyItems {
@@ -16819,16 +18037,16 @@ index 0000000000..5159a27fac
 +  const queuedSignature = queuedKeys.join(",");
 +
 +  const joinMessage = (text: string): JoinedReplyItems => {
++    const keys = keysToSend(items);
 +    if (
 +      threadRef === null ||
 +      threadKey === null ||
-+      queuedKeys.length === 0 ||
++      keys.length === 0 ||
 +      text.startsWith("/") ||
 +      useSortedReplyStore.getState().sendingByThread[threadKey]
 +    ) {
 +      return { text, beginSend: NOTHING, markSent: NOTHING, finishSend: NOTHING };
 +    }
-+    const keysToSend = [...queuedKeys];
 +    let locked = false;
 +    return {
 +      text: withQueuedItems(text, items),
@@ -16838,7 +18056,7 @@ index 0000000000..5159a27fac
 +        }
 +      },
 +      markSent: () => {
-+        useSortedReplyStore.getState().markSent(threadRef, keysToSend, new Date().toISOString());
++        useSortedReplyStore.getState().markSent(threadRef, keys, new Date().toISOString());
 +      },
 +      finishSend: () => {
 +        if (locked) {
@@ -16852,14 +18070,14 @@ index 0000000000..5159a27fac
 +  const sendQueued = async () => {
 +    if (threadRef === null || threadKey === null || queuedKeys.length === 0) return;
 +    if (!useSortedReplyStore.getState().beginSend(threadRef)) return;
-+    const keysToSend = [...queuedKeys];
++    const keys = keysToSend(items);
 +    const sig = queuedSignature;
 +    const payload = queuedItemsMessage(items);
 +    setErrorState((current) => (current?.threadKey === threadKey ? null : current));
 +    await sendMessage(payload)
 +      .then(
 +        () => {
-+          useSortedReplyStore.getState().markSent(threadRef, keysToSend, new Date().toISOString());
++          useSortedReplyStore.getState().markSent(threadRef, keys, new Date().toISOString());
 +          setErrorState((current) => (current?.threadKey === threadKey ? null : current));
 +        },
 +        (err: unknown) => {
@@ -16894,23 +18112,88 @@ index 0000000000..5159a27fac
 +    clearError,
 +  };
 +}
+diff --git a/apps/web/src/components/chat/sorted-reply/useT3CodeModels.ts b/apps/web/src/components/chat/sorted-reply/useT3CodeModels.ts
+new file mode 100644
+index 0000000000..be7f920abb
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/useT3CodeModels.ts
+@@ -0,0 +1,61 @@
++import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
++import { usePrimarySettings } from "~/hooks/useSettings";
++import {
++  getTextGenerationModelOptionsByInstance,
++  resolveAppModelSelectionState,
++} from "~/modelSelection";
++import { isProviderInstancePickerReady } from "~/providerInstances";
++import {
++  useEnvironmentProvidersIgnoringCheckedAt,
++  usePrimaryEnvironmentId,
++} from "~/state/environments";
++import { EMPTY_SERVER_PROVIDERS } from "~/state/server";
++import { useTextGenerationTargets } from "~/textGenerators";
++
++export function useT3CodeModels() {
++  const environmentId = usePrimaryEnvironmentId();
++  const settings = usePrimarySettings();
++  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
++  const providers =
++    (environmentId === null ? undefined : providersByEnvironment.get(environmentId)) ??
++    EMPTY_SERVER_PROVIDERS;
++  const targets = useTextGenerationTargets({
++    environmentId,
++    settings,
++    providers: providers.filter((provider) => provider.supportsTextGeneration !== false),
++    projectId: null,
++    selections: [
++      settings.speechPostProcessingModelSelection,
++      settings.textGenerationModelSelection,
++    ],
++  });
++  const ready = new Set(
++    targets.entries.filter(isProviderInstancePickerReady).map(({ instanceId }) => instanceId),
++  );
++  const usable = targets.providers.filter(({ instanceId }) => ready.has(instanceId));
++  const selection = resolveAppModelSelectionState(
++    {
++      ...settings,
++      textGenerationModelSelection: resolveSpeechPostProcessingModelSelection(settings, usable),
++    },
++    usable,
++  );
++  const optionsFor = (instanceId: typeof selection.instanceId, model: string) =>
++    getTextGenerationModelOptionsByInstance(settings, targets.providers, instanceId, model);
++  const nameOf = ({ instanceId, model }: Pick<typeof selection, "instanceId" | "model">) =>
++    optionsFor(instanceId, model)
++      .get(instanceId)
++      ?.find((option) => option.slug === model)?.name ?? model;
++  const accountOf = (instanceId: typeof selection.instanceId) =>
++    targets.entries.find((entry) => entry.instanceId === instanceId)?.displayName ?? instanceId;
++  return {
++    environmentId,
++    entries: targets.entries,
++    available: ready.size > 0,
++    saved: settings.speechPostProcessingModelSelection,
++    selection,
++    optionsFor,
++    nameOf,
++    accountOf,
++  };
++}
 diff --git a/apps/web/src/components/chat/sorted-reply/useThreadMessenger.ts b/apps/web/src/components/chat/sorted-reply/useThreadMessenger.ts
 new file mode 100644
-index 0000000000..8bab611126
+index 0000000000..98c544409e
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/useThreadMessenger.ts
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,47 @@
 +import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
 +import { useGT } from "gt-react";
-+import { newMessageId } from "~/lib/utils";
-+import { readThreadShell } from "~/state/entities";
 +import { readEnvironment, useEnvironments } from "~/state/environments";
 +import { readEnvironmentScope } from "~/state/session";
 +import { threadEnvironment } from "~/state/threads";
 +import { useOrchestrationCommand } from "~/state/use-orchestration-command";
-+import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "~/types";
 +import { useNeedsYouSheetStore } from "./needsYouStore";
++import { threadMessage } from "./threadMessage";
 +
 +export function useThreadMessenger() {
 +  const gt = useGT();
@@ -16931,16 +18214,7 @@ index 0000000000..8bab611126
 +  };
 +
 +  const send = (ref: ScopedThreadRef, text: string): Promise<boolean> =>
-+    startThreadTurn({
-+      environmentId: ref.environmentId,
-+      input: {
-+        threadId: ref.threadId,
-+        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
-+        runtimeMode: readThreadShell(ref)?.runtimeMode ?? DEFAULT_RUNTIME_MODE,
-+        interactionMode: DEFAULT_INTERACTION_MODE,
-+        dispatchMode: "queue",
-+      },
-+    }).then(
++    startThreadTurn(threadMessage(ref, text)).then(
 +      (result) => result._tag !== "Failure",
 +      () => false,
 +    );
@@ -16957,6 +18231,26 @@ index 0000000000..8bab611126
 +      params: { environmentId: ref.environmentId, threadId: ref.threadId },
 +    });
 +  };
++}
+diff --git a/apps/web/src/components/chat/sorted-reply/userMessages.ts b/apps/web/src/components/chat/sorted-reply/userMessages.ts
+new file mode 100644
+index 0000000000..2f73ab85cc
+--- /dev/null
++++ b/apps/web/src/components/chat/sorted-reply/userMessages.ts
+@@ -0,0 +1,14 @@
++const NEARBY_ITEMS = 12;
++
++export function userMessagesBefore(
++  visible: ReadonlyArray<{ readonly item: { readonly type: string; readonly text?: unknown } }>,
++  index: number,
++): ReadonlyArray<string> {
++  const messages: Array<string> = [];
++  for (let i = index - 1; i >= 0; i -= 1) {
++    if (messages.length > 0 && index - i > NEARBY_ITEMS) break;
++    const item = visible[i]?.item;
++    if (item?.type === "user_message" && typeof item.text === "string") messages.unshift(item.text);
++  }
++  return messages;
 +}
 diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
 index 02450ff27f..3e68ce65a5 100644
