@@ -143,9 +143,9 @@ It also checks the reply for requests that the model missed. Text that the model
 
 ### Answer in place
 
-Each question says what it is about and what follows from each answer, so you can decide without the original reply. **Show background** opens the part of the reply that explains it.
+Each question says what it is about and what follows from each answer, so you can decide without the original reply. **Show background** opens the part of the reply that explains it. If the agent asks a question again without the explanation, you get the explanation from the first time.
 
-Click an option, press its number, or write your own answer in **Something else**. **Pick one** means that one answer rules out the others. **Tick all that apply** stays open until you choose **Done**. When a plan has phases, you can stop after any of them, not only after the ones that the agent named.
+Click an option, press its number, or write your own answer in **Something else**. **Pick one** means that one answer rules out the others. **Tick all that apply** stays open until you choose **Done**. When a plan has phases, you can stop after any of them, not only after the ones that the agent named. When the work can be yours or the agent's, each option says whose it is: in **I deploy it**, "I" is the agent, and in **You deploy it**, "you" is you. The answer that you send tells the agent the same.
 
 Tick a task when you finish it, and add a note if the agent needs one.
 
