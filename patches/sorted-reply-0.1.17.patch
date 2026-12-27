@@ -9078,7 +9078,7 @@ index 0000000000..394611ebd1
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/SorterLocalSetup.tsx b/apps/web/src/components/chat/sorted-reply/SorterLocalSetup.tsx
 new file mode 100644
-index 0000000000..2b8b5a755b
+index 0000000000..b1a1ecb92f
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SorterLocalSetup.tsx
 @@ -0,0 +1,398 @@
@@ -9101,7 +9101,7 @@ index 0000000000..2b8b5a755b
 +  type ComputerSystem,
 +} from "./ollamaPermission";
 +import {
-+  automaticLocalModel,
++  recommendedLocalModel,
 +  DOWNLOADABLE_MODELS,
 +  LM_STUDIO_BASE_URL,
 +  recommendedDownload,
@@ -9432,7 +9432,7 @@ index 0000000000..2b8b5a755b
 +      />
 +    );
 +  }
-+  const recommended = automaticLocalModel(models);
++  const recommended = recommendedLocalModel(models);
 +  const downloads = (
 +    <DownloadModel
 +      profile={profile}
@@ -9482,10 +9482,10 @@ index 0000000000..2b8b5a755b
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/SorterSettingsPanel.tsx b/apps/web/src/components/chat/sorted-reply/SorterSettingsPanel.tsx
 new file mode 100644
-index 0000000000..0b8e0806dc
+index 0000000000..91e006d595
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/SorterSettingsPanel.tsx
-@@ -0,0 +1,426 @@
+@@ -0,0 +1,422 @@
 +import { part, plural, T, useGT } from "gt-react";
 +import {
 +  CheckCircle2Icon,
@@ -9502,7 +9502,7 @@ index 0000000000..0b8e0806dc
 +import { Button } from "../../ui/button";
 +import { Spinner } from "../../ui/spinner";
 +import { useNeedsYouSheetStore } from "./needsYouStore";
-+import { automaticLocalModel, isCloudModelName, serviceForUrl } from "./sorterCatalogue";
++import { isCloudModelName, serviceForUrl } from "./sorterCatalogue";
 +import { needsSetup, setSorterProblem, useSorterHealthStore } from "./sorterHealth";
 +import { Connected, KeySetup, ServerSetup, useConnect } from "./SorterKeySetup";
 +import {
@@ -9777,14 +9777,10 @@ index 0000000000..0b8e0806dc
 +  const ollama = useLocalServer(savedOllama);
 +  const lmStudio = useLocalServer(LM_STUDIO_PROVIDER);
 +  const t3Code = useT3CodeModels();
-+  const automaticOllama = ollama.status === "ready" ? automaticLocalModel(ollama.models) : null;
-+  const automaticT3Code = t3Code.available ? t3Code.nameOf(t3Code.selection) : null;
 +  const automatic =
-+    activeProviderId === savedOllama.id
-+      ? automaticOllama
-+      : activeProviderId === T3_CODE_PROVIDER.id
-+        ? automaticT3Code
-+        : null;
++    activeProviderId === T3_CODE_PROVIDER.id && t3Code.available
++      ? t3Code.nameOf(t3Code.selection)
++      : null;
 +  const working = problem === null && (activeModel !== "" || automatic !== null);
 +  const [opened, setOpened] = useState<Choice | null | undefined>(undefined);
 +  const [lastSuggested, setLastSuggested] = useState<Choice | null>(null);
@@ -18224,7 +18220,7 @@ index 0000000000..9f141e6fd9
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sorterCatalogue.ts b/apps/web/src/components/chat/sorted-reply/sorterCatalogue.ts
 new file mode 100644
-index 0000000000..b2dbaa1b57
+index 0000000000..5bf041df03
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sorterCatalogue.ts
 @@ -0,0 +1,234 @@
@@ -18400,7 +18396,7 @@ index 0000000000..b2dbaa1b57
 +const LARGEST_AUTOMATIC_BYTES = 24 * 1024 ** 3;
 +const SMALLEST_AUTOMATIC_BYTES = 2 * 1024 ** 3;
 +
-+export function automaticLocalModel(models: ReadonlyArray<SorterModel>): string | null {
++export function recommendedLocalModel(models: ReadonlyArray<SorterModel>): string | null {
 +  const local = models.filter((model) => !model.cloud);
 +  for (const tested of TESTED_LOCAL_MODELS) {
 +    const match =
@@ -18464,20 +18460,26 @@ index 0000000000..b2dbaa1b57
 +}
 diff --git a/apps/web/src/components/chat/sorted-reply/sorterClient.test.ts b/apps/web/src/components/chat/sorted-reply/sorterClient.test.ts
 new file mode 100644
-index 0000000000..17a8c50501
+index 0000000000..6f78d21411
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sorterClient.test.ts
-@@ -0,0 +1,141 @@
-+import { describe, expect, it } from "vite-plus/test";
+@@ -0,0 +1,205 @@
++import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 +import {
-+  automaticLocalModel,
++  recommendedLocalModel,
 +  replyDestination,
 +  serviceForKey,
 +  SORTER_SERVICES,
 +  suggestedModel,
 +} from "./sorterCatalogue";
-+import { answerFrom, parseModels, portableSchema, problemFromStatus } from "./sorterClient";
-+import { normalizeProviderBaseUrl } from "./sortedReplySettings";
++import {
++  answerFrom,
++  parseModels,
++  portableSchema,
++  problemFromStatus,
++  resolveModel,
++} from "./sorterClient";
++import { DEFAULT_OLLAMA_PROVIDER, normalizeProviderBaseUrl } from "./sortedReplySettings";
 +
 +const GIB = 1024 ** 3;
 +const model = (id: string, gigabytes: number | null) => ({
@@ -18502,11 +18504,69 @@ index 0000000000..17a8c50501
 +      ["deepseek:1-cloud", true],
 +      ["gemma4:cloud", true],
 +    ]);
-+    expect(automaticLocalModel(listed)).toBeNull();
-+    expect(automaticLocalModel([model("tiny", 0.9), model("huge", 100)])).toBeNull();
++    expect(recommendedLocalModel(listed)).toBeNull();
++    expect(recommendedLocalModel([model("tiny", 0.9), model("huge", 100)])).toBeNull();
 +    expect(
-+      automaticLocalModel([model("gemma4:cloud", null), model("other", 8), model("gemma3:4b", 3)]),
++      recommendedLocalModel([
++        model("gemma4:cloud", null),
++        model("other", 8),
++        model("gemma3:4b", 3),
++      ]),
 +    ).toBe("gemma3:4b");
++  });
++
++  afterEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  it("never chooses an unchosen Ollama model automatically", async () => {
++    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
++      new Response(
++        JSON.stringify({
++          models: [
++            { name: "inkling-2-mini:latest", size: 20 * GIB, capabilities: ["completion"] },
++            { name: "gemma4:latest", size: 9.6 * GIB, capabilities: ["completion"] },
++          ],
++        }),
++        { status: 200, headers: { "Content-Type": "application/json" } },
++      ),
++    );
++    expect(await resolveModel(DEFAULT_OLLAMA_PROVIDER, "")).toEqual({
++      ok: false,
++      problem: { code: "choose-model" },
++    });
++    expect(fetchMock).toHaveBeenCalledTimes(1);
++
++    fetchMock.mockClear();
++    expect(await resolveModel(DEFAULT_OLLAMA_PROVIDER, "gemma4:latest")).toEqual({
++      ok: true,
++      value: "gemma4:latest",
++    });
++    expect(fetchMock).not.toHaveBeenCalled();
++
++    fetchMock.mockResolvedValueOnce(
++      new Response(JSON.stringify({ models: [] }), {
++        status: 200,
++        headers: { "Content-Type": "application/json" },
++      }),
++    );
++    expect(await resolveModel(DEFAULT_OLLAMA_PROVIDER, "")).toEqual({
++      ok: false,
++      problem: { code: "no-models" },
++    });
++
++    fetchMock.mockResolvedValueOnce(
++      new Response(
++        JSON.stringify({
++          models: [{ name: "gemma4:cloud", size: 300, remote_host: "https://ollama.com" }],
++        }),
++        { status: 200, headers: { "Content-Type": "application/json" } },
++      ),
++    );
++    expect(await resolveModel(DEFAULT_OLLAMA_PROVIDER, "")).toEqual({
++      ok: false,
++      problem: { code: "only-cloud-models" },
++    });
 +  });
 +
 +  it("recognises the service from the key and suggests its newest small model", () => {
@@ -18611,16 +18671,11 @@ index 0000000000..17a8c50501
 +});
 diff --git a/apps/web/src/components/chat/sorted-reply/sorterClient.ts b/apps/web/src/components/chat/sorted-reply/sorterClient.ts
 new file mode 100644
-index 0000000000..e4b2b7e862
+index 0000000000..f5fd25f11b
 --- /dev/null
 +++ b/apps/web/src/components/chat/sorted-reply/sorterClient.ts
-@@ -0,0 +1,441 @@
-+import {
-+  automaticLocalModel,
-+  isCloudModelName,
-+  serviceForUrl,
-+  type SorterModel,
-+} from "./sorterCatalogue";
+@@ -0,0 +1,434 @@
++import { isCloudModelName, serviceForUrl, type SorterModel } from "./sorterCatalogue";
 +import {
 +  chatEndpointFor,
 +  isLoopbackUrl,
@@ -18837,8 +18892,6 @@ index 0000000000..e4b2b7e862
 +  if (profile.kind !== "ollama") return fail({ code: "choose-model" });
 +  const models = await listModels(profile);
 +  if (!models.ok) return models;
-+  const picked = automaticLocalModel(models.value);
-+  if (picked !== null) return { ok: true, value: picked };
 +  if (models.value.length === 0) return fail({ code: "no-models" });
 +  return fail({
 +    code: models.value.every((model) => model.cloud) ? "only-cloud-models" : "choose-model",

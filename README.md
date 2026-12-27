@@ -83,7 +83,7 @@ Pick a model from any account that is connected in T3 Code, then choose **Try an
 
 The test sorts nine made-up replies on my Mac and counts the questions, options and tasks that come out right. The first reply takes longer, because Ollama loads the model.
 
-If you already have a suitable model in Ollama, sorting starts with no setup. Sorted Reply never picks one of Ollama's cloud models by itself.
+Sorted Reply never picks or loads an Ollama model on its own. Choose a model in the setup and click **Try and use** before sorting starts.
 
 <details>
 <summary>What the permission command changes, and how to undo it</summary>
