@@ -133,11 +133,11 @@ Enter an address that ends before `/chat/completions`, for example `http://192.1
 | --- | --- |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="previews/original-dark.webp"><img alt="The original reply: several screens of headings, code and tables, with the questions at the end" src="previews/original-light.webp"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="previews/sorted-dark.webp"><img alt="The sorted reply: the result first, then questions, tasks and three folded sections" src="previews/sorted-light.webp"></picture> |
 
-Each fold opens to the agent's exact words. You can show the exact sentence behind each question and task. If the agent says that it will carry on by itself, the card says **Still working**, so you know that you can wait.
+Each fold opens to the agent's exact words. Tables, charts, diagrams and embedded graphics stay expanded by default instead of hiding inside a fold. You can show the exact sentence behind each question and task. One button at the bottom of the sidebar switches every reply between sorted and original view. If the agent says that it will carry on by itself, the card says **Still working**, so you know that you can wait.
 
 ### If it is not sure, it shows you
 
-Some sentences may or may not be a request. Sorted Reply does not hide those in a fold. It lists them with your questions and tasks, in the agent's own words, with the label **Might need you**. If one is not for you, choose the **X**.
+Some sentences may or may not be a request. Sorted Reply runs a short second check on those tentative items to drop status notes, quotes, duplicates and work for other people. Anything that remains uncertain still appears with your questions and tasks, in the agent's own words, with the label **Might need you**. If one is not for you, choose the **X**.
 
 It also checks the reply for requests that the model missed. Text that the model did not sort starts open, so you can see it.
 
@@ -210,6 +210,10 @@ Open questions and tasks move to **Done** by themselves when you settle or archi
   <source media="(prefers-color-scheme: dark)" srcset="previews/reader-dark.webp">
   <img alt="A long report in the reader, with buttons for its sections, the text size and Mark as read" src="previews/reader-light.webp" width="720">
 </picture>
+
+### Manage thread groups in the sidebar
+
+When thread groups are enabled in T3 Code, the sidebar adds two controls beside the filter button. One collapses or expands every group in a single click. The other switches between grouped threads and a plain list without changing your server groups. Folded groups show only threads that need your attention, plus a quiet count of threads still working.
 
 ### Shortcuts
 
