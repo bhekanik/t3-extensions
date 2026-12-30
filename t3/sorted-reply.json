@@ -12,7 +12,9 @@
   },
   "repo": "https://github.com/bhekanik/t3-extensions",
   "t3Versions": [
-    "0.1.17"
+    "0.1.18",
+    "0.1.17",
+    "0.1.19-nightly.20261229.6992"
   ],
   "tags": [
     "productivity",
@@ -22,12 +24,20 @@
   ],
   "install": {
     "type": "github-release",
-    "url": "https://github.com/bhekanik/t3-extensions/releases/download/sorted-reply-0.1.17-13/sorted-reply.tar.gz",
-    "sha256": "f539bfe846e69851a0505b17022ca26eb92fea33fc277c4bc3fb5f9c46e69ead",
+    "url": "https://github.com/bhekanik/t3-extensions/releases/download/sorted-reply-0.1.18-14/sorted-reply.tar.gz",
+    "sha256": "a0dc4a080cac000d42d71f777dcbb65d7bd49080dab6ff03b9407fecf4f4ec54",
     "builds": {
+      "0.1.18": {
+        "url": "https://github.com/bhekanik/t3-extensions/releases/download/sorted-reply-0.1.18-14/sorted-reply.tar.gz",
+        "sha256": "a0dc4a080cac000d42d71f777dcbb65d7bd49080dab6ff03b9407fecf4f4ec54"
+      },
       "0.1.17": {
-        "url": "https://github.com/bhekanik/t3-extensions/releases/download/sorted-reply-0.1.17-13/sorted-reply.tar.gz",
-        "sha256": "f539bfe846e69851a0505b17022ca26eb92fea33fc277c4bc3fb5f9c46e69ead"
+        "url": "https://github.com/bhekanik/t3-extensions/releases/download/sorted-reply-0.1.17-14/sorted-reply.tar.gz",
+        "sha256": "05a7efc2b9c4daa8aa1a5222c7f2d1b743e5510d6026e275953a3ab2a89e5689"
+      },
+      "0.1.19-nightly.20261229.6992": {
+        "url": "https://github.com/bhekanik/t3-extensions/releases/download/sorted-reply-0.1.19-nightly.20261229.6992-14/sorted-reply.tar.gz",
+        "sha256": "eb1301cc4c444325a05eb669068156c370d55c35ee36166d9c956bdf5e6c75ee"
       }
     }
   },
@@ -49,5 +59,5 @@
       "alt": "The setup with five choices: a model you already use in T3 Code, Ollama, an API key, LM Studio and another server. Each says what it needs and where replies go."
     }
   ],
-  "updatedAt": "2026-12-27"
+  "updatedAt": "2026-12-30"
 }

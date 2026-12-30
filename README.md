@@ -20,24 +20,27 @@ A custom frontend runs with the same permissions as T3 Code. It can read your th
 
 ## Install
 
-The published download targets **0.1.17**. For **0.1.18**, a nightly or another release, [build for your desktop version](#build-it-yourself). Do not load the 0.1.17 download on a newer desktop.
+Build 14 supports T3 Code desktop **0.1.18**, **0.1.17** and **0.1.19-nightly.20261229.6992**. For another tag, [build from source](#build-it-yourself).
 
-For the new provider picker on 0.1.17, use the source build too. To install the published 0.1.17 download, run this command in a terminal.
+On Linux, set the desktop version explicitly. Replace `0.1.18` with your version for both installation and updates.
 
 ```sh
-npx t3extensions install @bhekanik/sorted-reply
+T3_VERSION=0.1.18 npx t3extensions install @bhekanik/sorted-reply
 ```
+
+On macOS, run `npx t3extensions install @bhekanik/sorted-reply`. In Windows PowerShell, set `$env:T3_VERSION = "0.1.18"` to your desktop version first, then run the same command. Without a detected or specified version, the installer uses 0.1.18.
 
 <details>
-<summary>Install 0.1.17 without npx on Linux or macOS</summary>
+<summary>Install without npx on Linux or macOS</summary>
 
 ```sh
-mkdir "$HOME/sorted-reply-0.1.17"
-curl -fL https://github.com/bhekanik/t3-extensions/releases/download/sorted-reply-0.1.17-13/sorted-reply.tar.gz -o sorted-reply.tar.gz
-tar -xzf sorted-reply.tar.gz -C "$HOME/sorted-reply-0.1.17"
+version=0.1.18
+mkdir "$HOME/sorted-reply-$version"
+curl -fL "https://github.com/bhekanik/t3-extensions/releases/download/sorted-reply-$version-14/sorted-reply.tar.gz" -o sorted-reply.tar.gz
+tar -xzf sorted-reply.tar.gz -C "$HOME/sorted-reply-$version"
 ```
 
-Use `~/sorted-reply-0.1.17` as the build folder.
+Use the folder you created, for example `~/sorted-reply-0.1.18`.
 
 </details>
 
@@ -52,7 +55,7 @@ Use `~/sorted-reply-0.1.17` as the build folder.
 
 Open the command palette again. Choose **Custom frontend → Restore bundled frontend**. If you cannot open the palette on Linux, quit T3 Code, rename the custom build folder and reopen the app. T3 Code falls back to the bundle when the folder is missing. Keep the folder under its new name until you configure a working build.
 
-After a desktop update, use `npx t3extensions update` if a matching download exists. Otherwise build the new tag in a separate folder. Keep your previous build until you check the new one.
+After a desktop update on Linux, run `T3_VERSION=0.1.18 npx t3extensions update` with your new desktop version. On other platforms, use `npx t3extensions update` if a matching download exists. Otherwise build the new tag in a separate folder. Keep your previous build until you check the new one.
 
 ## Connect a sorting model
 
@@ -75,7 +78,7 @@ After you connect a model, it sorts a sample reply so you can see the result. Th
 
 ### A model you already use in T3 Code
 
-In a source build, open **Connected providers** and choose the environment that hosts the account. In the published 0.1.17 download, choose **A model you already use in T3 Code**. That download only lists accounts on the primary environment. Open the model picker, choose a provider and model, then select **Try and use**. T3 Code must support text generation for that model. You do not need a separate API key.
+Open **Connected providers** and choose the environment that hosts the account. Open the model picker, choose a provider and model, then select **Try and use**. T3 Code must support text generation for that model. You do not need a separate API key.
 
 Sorted Reply tests a sample before it saves the connection. Each finished reply then goes to the selected environment and account with the context listed under [Where your data goes](#where-your-data-goes).
 
@@ -252,7 +255,7 @@ When thread groups are enabled in T3 Code, the sidebar adds two controls beside 
 - Replies that an older build sorted keep their old items. To get missing commands, background, options or **Might need you** items, use the refresh button on that reply.
 - Sorting with a model you already use in T3 Code goes through T3 Code's voice dictation cleanup. A T3 Code update can change it.
 - T3 Code loads one custom frontend at a time.
-- Each T3 Code release needs a new Sorted Reply build. After T3 Code updates, run `npx t3extensions update`, or restore the bundled frontend until a build is ready.
+- Each T3 Code release needs a new Sorted Reply build. After T3 Code updates, [update or restore the bundled frontend](#update-or-restore-the-bundled-frontend).
 
 ## Fix common problems
 
