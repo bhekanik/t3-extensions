@@ -2,9 +2,9 @@
 
 Long agent replies hide the parts that need you. Sorted Reply splits each finished reply into a short result, questions you can answer in place, tasks you can tick, and folded details. The original reply is always one click away.
 
-It is a [custom frontend](https://t3.codes/docs/custom-frontends) for the [T3 Code](https://t3.codes) desktop app. This repo holds the release manifest, the source patch and the screenshots. T3 Code itself lives in [pingdotgg/t3code](https://github.com/pingdotgg/t3code).
+It is a [custom frontend](https://t3.codes/docs/custom-frontends) for the [T3 Code](https://t3.codes) desktop app. This repo holds the release manifest, the source patches and the screenshots. T3 Code itself lives in [pingdotgg/t3code](https://github.com/pingdotgg/t3code).
 
-[Listing](https://t3extensions.com/bhekanik/sorted-reply) · [Download](https://github.com/bhekanik/t3-extensions/releases/latest) · [Source patch](patches/sorted-reply-0.1.17.patch) · [Report a problem](https://github.com/bhekanik/t3-extensions/issues)
+[Listing](https://t3extensions.com/bhekanik/sorted-reply) · [Download](https://github.com/bhekanik/t3-extensions/releases/latest) · [Source patches](patches/) · [Report a problem](https://github.com/bhekanik/t3-extensions/issues)
 
 ![Demo: a long reply becomes a sorted card, two environments are ticked, and the answers go back to the agent as one message](previews/demo.gif)
 
@@ -12,40 +12,51 @@ The screenshots show the real app with made-up project data.
 
 ## Before you install
 
-- **T3 Code desktop 0.1.17.** Check **About T3 Code**. Other versions are not tested, and the web and mobile apps cannot load custom frontends.
+- **T3 Code desktop.** Check the desktop version in **About T3 Code**. The server can have a different version. Web and mobile clients cannot load custom frontends.
 - **A model to do the sorting.** Use an account that T3 Code is already connected to, such as Claude or Codex, a free model on your computer, or an API key. The app helps you [connect one](#connect-a-sorting-model).
 - **Node.js 18 or newer**, only if you install with `npx`.
 
-A custom frontend runs with the same permissions as T3 Code. It can read your threads and run commands. Read the [patch](patches/sorted-reply-0.1.17.patch) or [build it yourself](#build-it-yourself) if you want to check it first.
+A custom frontend runs with the same permissions as T3 Code. It can read your threads and run commands. Read the [patches](patches/) or [build it yourself](#build-it-yourself) if you want to check it first.
 
 ## Install
 
-1. Get the files.
+The published download targets **0.1.17**. For **0.1.18**, a nightly or another release, [build for your desktop version](#build-it-yourself). Do not load the 0.1.17 download on a newer desktop.
 
-   ```bash
-   npx t3extensions install @bhekanik/sorted-reply
-   ```
+For the new provider picker on 0.1.17, use the source build too. To install the published 0.1.17 download, run this command in a terminal.
 
-2. In T3 Code, open **View → Use Custom Frontend…**, paste `~/.t3-extensions/active`, and choose **Trust and Use**.
-3. T3 Code reloads. If no sorting model is ready, the setup opens by itself. Choose one of the [five ways to sort](#connect-a-sorting-model).
-
-To go back, choose **View → Restore Bundled Frontend**. To update later, run `npx t3extensions update`.
-
-<details>
-<summary>Install without npx</summary>
-
-```bash
-mkdir -p ~/sorted-reply
-curl -L https://github.com/bhekanik/t3-extensions/releases/latest/download/sorted-reply.tar.gz | tar -xz -C ~/sorted-reply
+```sh
+npx t3extensions install @bhekanik/sorted-reply
 ```
 
-Then paste `~/sorted-reply` in step 2.
+<details>
+<summary>Install 0.1.17 without npx on Linux or macOS</summary>
+
+```sh
+mkdir "$HOME/sorted-reply-0.1.17"
+curl -fL https://github.com/bhekanik/t3-extensions/releases/download/sorted-reply-0.1.17-13/sorted-reply.tar.gz -o sorted-reply.tar.gz
+tar -xzf sorted-reply.tar.gz -C "$HOME/sorted-reply-0.1.17"
+```
+
+Use `~/sorted-reply-0.1.17` as the build folder.
 
 </details>
 
+### Load the build on Linux, Windows or macOS
+
+1. Click the chat area so the terminal does not have focus.
+2. Press **Ctrl+K** on Linux or Windows, or **Cmd+K** on macOS. Search for **Custom frontend** and choose **Configure…**. On macOS, **View → Use Custom Frontend…** also works.
+3. Paste `~/.t3-extensions/active` for the npx install. For a source build, paste the full folder path the build prints. The folder must contain `index.html`.
+4. Choose **Trust and Use**. When T3 Code reloads, [choose a sorting model](#connect-a-sorting-model).
+
+### Update or restore the bundled frontend
+
+Open the command palette again. Choose **Custom frontend → Restore bundled frontend**. If you cannot open the palette on Linux, quit T3 Code, rename the custom build folder and reopen the app. T3 Code falls back to the bundle when the folder is missing. Keep the folder under its new name until you configure a working build.
+
+After a desktop update, use `npx t3extensions update` if a matching download exists. Otherwise build the new tag in a separate folder. Keep your previous build until you check the new one.
+
 ## Connect a sorting model
 
-A small model reads each finished reply and finds the questions and tasks in it. The setup shows what is already on your computer and what each choice needs. To open it later, press `Cmd+Shift+Y` (`Ctrl+Shift+Y` on Windows and Linux) and choose **Sorting**.
+A small model reads each finished reply and finds the questions and tasks in it. The setup shows what is already on your computer and what each choice needs. To open it later, press `Ctrl+Shift+Y` on Linux or Windows, or `Cmd+Shift+Y` on macOS, and choose **Sorting**.
 
 | Choose | If you | Replies go to | Cost |
 | --- | --- | --- | --- |
@@ -64,7 +75,9 @@ After you connect a model, it sorts a sample reply so you can see the result. Th
 
 ### A model you already use in T3 Code
 
-Pick a model from any account that is connected in T3 Code, then choose **Try and use**. You need no API key.
+In a source build, open **Connected providers** and choose the environment that hosts the account. In the published 0.1.17 download, choose **A model you already use in T3 Code**. That download only lists accounts on the primary environment. Open the model picker, choose a provider and model, then select **Try and use**. T3 Code must support text generation for that model. You do not need a separate API key.
+
+Sorted Reply tests a sample before it saves the connection. Each finished reply then goes to the selected environment and account with the context listed under [Where your data goes](#where-your-data-goes).
 
 - In my tests with a Claude account, Claude Haiku 5.5 took 9 to 18 seconds for each reply.
 - T3 Code uses the same model to clean up voice dictation. If you change one, the other changes too.
@@ -217,12 +230,13 @@ When thread groups are enabled in T3 Code, the sidebar adds two controls beside 
 
 ### Shortcuts
 
-| Keys | Action |
-| --- | --- |
-| `1` to `9` | Pick an option when the message box is not focused |
-| `Option+1` to `9` (`Alt` on Windows and Linux) | Pick an option while you type |
-| `Cmd+Enter` (`Ctrl+Enter` on Windows and Linux) | Send the tray when the message box is empty |
-| `Cmd+Shift+Y` (`Ctrl+Shift+Y` on Windows and Linux) | Open **Needs you** |
+| Linux and Windows | macOS | Action |
+| --- | --- | --- |
+| `1` to `9` | `1` to `9` | Pick an option outside the message box |
+| `Alt+1` to `Alt+9` | `Option+1` to `Option+9` | Pick an option while you type |
+| `Ctrl+Enter` | `Cmd+Enter` | Send the tray when the message box is empty |
+| `Ctrl+Shift+Y` | `Cmd+Shift+Y` | Open **Needs you** |
+| `Ctrl+K` | `Cmd+K` | Open the command palette outside the terminal |
 
 ## Where your data goes
 
@@ -247,28 +261,25 @@ When thread groups are enabled in T3 Code, the sidebar adds two controls beside 
 | **Could not sort this reply**, or a warning on the **Needs you** button | Open **Needs you**. It names the cause, and **Fix** opens the setup at the right step. Missed replies are sorted when the model works again. |
 | Setup says Ollama needs permission after you ran the command | Quit Ollama from the menu bar or system tray, then open it again. |
 | `No versions available for t3extensions` | Your npm blocks new packages with `min-release-age`. Use [Install without npx](#install). |
-| The window is blank | Choose **View → Restore Bundled Frontend**. |
+| The window is blank | [Restore the bundled frontend](#update-or-restore-the-bundled-frontend). |
+| Ollama does not answer like a model server | If another app uses port 11434, open **Sorting → Connected providers**. For an OpenAI-compatible local server, choose **Another server** and enter its base URL, for example `http://127.0.0.1:11434/v1`. |
 | Something else | [Open an issue](https://github.com/bhekanik/t3-extensions/issues) with your T3 Code version. |
 
 ## Build it yourself
 
-You need Git, Node.js 26.14.0 and pnpm 12.26.0, the versions that T3 Code 0.1.17 uses.
+Use a clean checkout of the desktop tag. The command checks the patch, installs dependencies, runs unit and browser tests, builds the frontend and starts it in headless Chromium. It does not change the running desktop. Use the Node.js and pnpm versions in the T3 Code checkout’s `package.json`. For 0.1.18, use Node.js 26.15.1 and pnpm 12.26.0.
 
-```bash
+Run these commands on Linux or macOS. Replace `v0.1.18` with your desktop tag.
+
+```sh
 git clone https://github.com/bhekanik/t3-extensions.git
-git clone --depth 1 --branch v0.1.17 https://github.com/pingdotgg/t3code.git
-cd t3code
-git apply ../t3-extensions/patches/sorted-reply-0.1.17.patch
-pnpm install --frozen-lockfile
-cd apps/web
-VITE_HTTP_URL= VITE_WS_URL= pnpm exec vp build
+git clone --depth 1 --branch v0.1.18 https://github.com/pingdotgg/t3code.git t3-source
+node t3-extensions/build.mts t3-source
 ```
 
-Then point T3 Code at `apps/web/dist`. Most of the code is in `apps/web/src/components/chat/sorted-reply/`. To run its tests, stay in `apps/web`:
+[Load the build](#load-the-build-on-linux-windows-or-macos) from the folder printed at the end. To check patch compatibility without changing the checkout, add `--check` to the command.
 
-```bash
-pnpm exec vp test run --project unit src/components/chat/sorted-reply
-```
+The source includes patches for 0.1.17, 0.1.18 and 0.1.19-nightly.20261229.6992. For other tags the command tries the available patches in a temporary Git index. A clean patch does not guarantee that T3 Code still provides the same functions. If a check fails, keep the bundled frontend and [update the patch](CONTRIBUTING.md).
 
 ## Links
 
